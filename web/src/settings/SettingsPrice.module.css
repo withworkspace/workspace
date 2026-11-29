@@ -1,0 +1,31 @@
+/* A price as four fields (SettingsPrice.tsx). */
+
+.price {
+  display: grid;
+  grid-template-columns: repeat(4, auto);
+  gap: 4px 10px;
+  justify-content: start;
+}
+
+.part {
+  display: grid;
+  grid-template-columns: auto auto;
+  grid-template-rows: auto auto;
+  align-items: center;
+  column-gap: 4px;
+}
+
+.dollar {
+  color: var(--muted);
+}
+
+.part input[type="text"] {
+  width: 64px;
+  font-variant-numeric: tabular-nums;
+}
+
+.of {
+  grid-column: 2;
+  color: var(--muted);
+  font-size: 11px;
+}

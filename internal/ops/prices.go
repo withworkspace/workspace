@@ -62,7 +62,9 @@ func priceSetting(name, label string) settingDef {
 	}
 	about := ""
 	if len(name) > 2 && name[len(name)-2:] == "/*" {
-		about = "A price for every model on it, over ws's list prices and a model's own. Unset, each is priced as its own row says."
+		about = "Every model on it, over the rows above."
+	} else if _, from := (spend.Prices{}).For("", name); from == "" {
+		about = "No list price: what it's spent isn't counted in dollars until it has one."
 	}
 	return settingDef{
 		section: "prices", key: name, label: label, about: about, kind: "price",

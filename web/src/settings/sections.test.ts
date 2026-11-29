@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { Setting, SettingsGroup, SettingsInfo } from "../api";
-import { find, keyOf, minesOf, type Row, sectionAt, sectionsOf } from "./sections";
+import { find, keyOf, minesOf, type Row, sectionAt, sectionsOf, valueSaid } from "./sections";
 
 const setting = (section: string, key: string, kind: Setting["kind"], o: Partial<Setting> = {}): Setting => ({
   section,
@@ -227,5 +227,29 @@ describe("minesOf", () => {
     expect(notifications.blocks[2].rows[0]).toEqual({ kind: "setting", s: assigned, crumb: "Notifications from jira" });
     // No section of their own.
     expect(sections.some((s) => s.id.startsWith("notifications.plugin"))).toBe(false);
+  });
+});
+
+describe("prices", () => {
+  const prices: SettingsGroup = {
+    id: "prices",
+    title: "Prices",
+    about: "What agents' tokens cost.",
+    settings: [
+      setting("prices", "claude-opus-5-5", "price", { default: { input: 4, output: 20, cacheWrite: 8, cacheRead: 0.2 }, value: { input: 4, output: 20, cacheWrite: 8, cacheRead: 0.2 } }),
+      setting("prices", "cursor-acp/*", "price", { label: "Everything on cursor-acp" }),
+    ],
+  };
+
+  it("are a block of Agents, after the roles' own", () => {
+    const agents = sectionsOf(info([prices])).find((s) => s.id === "agents")!;
+    expect(agents.blocks.map((b) => b.id).at(-1)).toBe("prices");
+    expect(agents.blocks.at(-1)!.rows).toHaveLength(2);
+  });
+
+  it("say a price as a line, and none as nothing", () => {
+    const [opus, all] = prices.settings;
+    expect(valueSaid(opus)).toBe("$4 in, $20 out, $8 cache write, $0.2 cache read");
+    expect(valueSaid(all)).toBe("");
   });
 });
