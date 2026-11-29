@@ -20,6 +20,8 @@ const (
 	Check       = "check"       // a Work step's checks, run and judged once its crew reported done
 	PR          = "pr"          // a pull request the PR writer writes, then ws opens
 	Verify      = "verify"      // a Verify step's verifier started again once the crew it sent back report done
+	SetUp       = "set-up"      // a mission whose brief you accepted: its capsules lifted and docked, and it started, behind your answer
+	Reach       = "reach"       // the step after one you passed reached (crew lifted and started, you asked, a pull request opened), behind your answer
 )
 
 // Job is one piece of work.
