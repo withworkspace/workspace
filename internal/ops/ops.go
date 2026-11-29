@@ -53,6 +53,9 @@ type Workspace struct {
 	findOnce sync.Once
 	findIx   *find.Index
 
+	// closing is the missions whose crew are being closed behind an
+	// answer (closeEndedBehind), each done when it's closed.
+	closing closings
 	// git is what git said of each capsule, kept for the views pages read
 	// until the capsule moves.
 	git keptGit
@@ -207,6 +210,9 @@ func Open(root string, o Options) *Workspace {
 	w := New(&config.Config{}, &workspace.Workspace{Root: root}, nil, o)
 	w.reload = true
 	w.loaded()
+	if o.Outbox != nil {
+		w.PutAwayBehind(o.Outbox)
+	}
 	// Held for the process's life (the daemon's), its way of finding names
 	// stands: a workspace loaded for a moment after it, with its index cold,
 	// doesn't take its place.
