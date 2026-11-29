@@ -812,6 +812,11 @@ func readACPStream(out string) Report {
 			rep.Calls = append(rep.Calls, acpCall(*it.Tool, output[it.Tool.ID], refused[it.Tool.ID]))
 		}
 	}
+	// An agent that said nothing of what any turn spent (cursor-agent's
+	// ACP) is estimated to have spent it, from the record.
+	if len(rep.Usage) == 0 {
+		rep.Usage = estimateACP(events, "")
+	}
 	return rep
 }
 
