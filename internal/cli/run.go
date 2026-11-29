@@ -324,7 +324,11 @@ isn't the daemon's child, so restarting ws leaves it running.`,
 				limit := time.Duration(0) // until it ends
 				if cmd.Flags().Changed("wait") {
 					if limit = wait; wait == 0 {
-						fmt.Fprintf(os.Stdout, "name   %s\nlog    %s\n\nws run show %s says what it came to.\n", run.NRef(), run.LogPath(), run.Ref())
+						fmt.Fprintf(os.Stdout, "name   %s\n", run.NRef())
+						if len(run.Args) > 0 {
+							fmt.Fprintf(os.Stdout, "args   %s\n", runs.ArgsSaid(run.Args))
+						}
+						fmt.Fprintf(os.Stdout, "log    %s\n\nws run show %s says what it came to.\n", run.LogPath(), run.Ref())
 						return nil
 					}
 				}
@@ -417,16 +421,17 @@ func followTask(store runs.Store, run runs.Run, limit time.Duration) error {
 		fmt.Fprintf(os.Stderr, "\n%s is still running after %s: ws run logs -f %s follows it, and ws run show %s says what it came to.\n", run.NRef(), limit, run.Ref(), run.Ref())
 		return nil
 	}
+	with := withArgs(e.run)
 	switch {
 	case e.run.Reused != nil:
-		fmt.Fprintf(os.Stderr, "\n%s passed: %s. --fresh runs it.\n", e.run.NRef(), ops.ReusedSaid(e.run))
+		fmt.Fprintf(os.Stderr, "\n%s passed%s: %s. --fresh runs it.\n", e.run.NRef(), with, ops.ReusedSaid(e.run))
 		if len(e.run.AfterRan) > 0 {
 			fmt.Fprintf(os.Stderr, "What it's run after was asked for too, to put its outputs back: %s.\n", strings.Join(e.run.AfterRan, ", "))
 		}
 	case e.run.Result() == "stopped" && e.run.Why != "":
-		fmt.Fprintf(os.Stderr, "\n%s stopped%s: %s.\n", e.run.NRef(), tookSaid(e.run), e.run.Why)
+		fmt.Fprintf(os.Stderr, "\n%s stopped%s%s: %s.\n", e.run.NRef(), tookSaid(e.run), with, e.run.Why)
 	default:
-		fmt.Fprintf(os.Stderr, "\n%s %s%s.\n", e.run.NRef(), e.run.Result(), tookSaid(e.run))
+		fmt.Fprintf(os.Stderr, "\n%s %s%s%s.\n", e.run.NRef(), e.run.Result(), tookSaid(e.run), with)
 	}
 	if files := reportsKept(e.run); len(files) > 0 {
 		fmt.Fprintf(os.Stderr, "Kept with it: %s.\n", strings.Join(files, ", "))
@@ -446,6 +451,25 @@ func followTask(store runs.Store, run runs.Run, limit time.Duration) error {
 		return &ExitCodeError{Code: e.run.Status}
 	}
 	return &ExitCodeError{Code: 1}
+}
+
+// withArgs is the args a task's run was asked for with, to follow what
+// it came to: ", with args -run TestFoo", each quoted as it's run.
+func withArgs(r runs.Run) string {
+	if len(r.Args) == 0 {
+		return ""
+	}
+	return ", with args " + runs.ArgsSaid(r.Args)
+}
+
+// nameWithArgs is a task's run by its name, and how it was asked for
+// after it where it was given args (test#4 -- -run TestFoo): the words
+// that would ask for it again.
+func nameWithArgs(r runs.Run) string {
+	if len(r.Args) == 0 {
+		return r.NRef()
+	}
+	return r.NRef() + " -- " + runs.ArgsSaid(r.Args)
 }
 
 // tookSaid is how long an ended run took, to follow what it came to: " in
@@ -859,7 +883,7 @@ func newRunLsCmd() *cobra.Command {
 					if r.State != runs.Running {
 						state = fmt.Sprintf("%s%s, %s", r.Result(), tookSaid(r), r.Ended.Local().Format("15:04"))
 					}
-					fmt.Fprintf(tw, "%s\t-\t%s\t%s\t-\n", r.NRef(), state, ends)
+					fmt.Fprintf(tw, "%s\t-\t%s\t%s\t-\n", nameWithArgs(r), state, ends)
 					continue
 				}
 				fmt.Fprintf(tw, "%s\t%d\t%s\t%s\t%s\n", r.Ref(), r.Port, state, ends, router.RunAddress(root, r))
@@ -895,7 +919,10 @@ type runJSON struct {
 	KeepFailed string       `json:"keep_failed,omitempty"`
 	Undeclared []string     `json:"undeclared,omitempty"`
 	// After are the runs of the tasks it was run after, by their numbers.
-	After   []string   `json:"after,omitempty"`
+	After []string `json:"after,omitempty"`
+	// Args are what a task's recipe was asked for with after --: Command
+	// has them at its end, quoted.
+	Args    []string   `json:"args,omitempty"`
 	Repo    string     `json:"repo"`
 	Where   string     `json:"where"`
 	Dir     string     `json:"dir"`
@@ -929,7 +956,7 @@ type reportJSON struct {
 func runJSONOf(root string, r runs.Run, now time.Time) runJSON {
 	j := runJSON{
 		Ref: r.Ref(), Name: r.Name, Type: string(runs.Service), Repo: r.Repo, Where: runs.Label(r.Worktree), Dir: r.Dir,
-		Command: r.Command, Port: r.Port, Link: router.RunAddress(root, r), Local: r.Link(), State: string(r.State),
+		Command: r.Command, Args: r.Args, Port: r.Port, Link: router.RunAddress(root, r), Local: r.Link(), State: string(r.State),
 		Owner: r.Owner, Also: r.Also, Needs: r.Needs, NeededBy: r.NeededBy, By: r.By, Log: r.LogPath(),
 	}
 	if r.IsTask() {
@@ -1014,7 +1041,11 @@ task, while it's kept.`,
 				}
 				return nil
 			}
-			fmt.Fprintf(out, "name     %s\ntype     task\nresult   %s%s\n", r.NRef(), r.Result(), tookSaid(r))
+			fmt.Fprintf(out, "name     %s\ntype     task\n", r.NRef())
+			if len(r.Args) > 0 {
+				fmt.Fprintf(out, "args     %s\n", runs.ArgsSaid(r.Args))
+			}
+			fmt.Fprintf(out, "result   %s%s\n", r.Result(), tookSaid(r))
 			if r.Why != "" {
 				fmt.Fprintf(out, "why      %s\n", r.Why)
 			}
@@ -1072,6 +1103,9 @@ task, while it's kept.`,
 					at := p.Commit
 					if len(at) > 12 {
 						at = at[:12]
+					}
+					if len(p.Args) > 0 {
+						at += "\t-- " + runs.ArgsSaid(p.Args)
 					}
 					fmt.Fprintf(tw, "  #%d\t%s%s\t%s\t%s\n", p.N, p.Result(), tookSaid(p), p.Ended.Local().Format("2 Jan 15:04"), at)
 				}

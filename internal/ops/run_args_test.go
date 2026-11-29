@@ -293,3 +293,67 @@ func TestChecks_APassWithArgsIsntTheChecks(t *testing.T) {
 		t.Errorf("ws run need -- \"two words\" it\\'s: %s (%s)", spaced.Result, spaced.Evidence)
 	}
 }
+
+// Run again and Run fresh, on a mission's page (RunRecipe) or the Files
+// and Runs pages (RunIn), give the run's own args back: what's started
+// is asked for as the run it came from was. Run again on a cached task's
+// pass with args is reused from it; Run fresh runs it, with them.
+func TestRunAgain_KeepsTheArgsOfTheRunItCameFrom(t *testing.T) {
+	w, front := argsFixture(t)
+	old := RunUpWait
+	RunUpWait = 100 * time.Millisecond
+	t.Cleanup(func() { RunUpWait = old })
+	ended := func(r runs.Run, err error) runs.Run {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+		r, done, err := w.runStore().WaitEnd(r, 20*time.Second, nil)
+		if err != nil || !done {
+			t.Fatalf("%s didn't end: %v", r.NRef(), err)
+		}
+		return r
+	}
+	same := func(what string, r, from runs.Run) {
+		t.Helper()
+		if !runs.SameArgs(r.Args, from.Args) || r.Command != from.Command {
+			t.Errorf("%s: args %q, command %s; want those of %s: %q, %s", what, r.Args, r.Command, from.NRef(), from.Args, from.Command)
+		}
+	}
+	_, first := ranWith(t, w, front, "built", "-v", "two words")
+	if !first.Passed() || first.Kept == "" {
+		t.Fatalf("built -v 'two words': %s, kept %q", first.Result(), first.Kept)
+	}
+
+	// From the Work tab: Run again is reused from it, Run fresh runs it.
+	again := ended(w.RunRecipe("cache", "frontend", "cache", "built", first.Args, false, AsYou))
+	same("Run again on the Work tab", again, first)
+	if again.Reused == nil || again.Reused.From != first.NRef() {
+		t.Errorf("Run again on the Work tab: reused %+v, want from %s", again.Reused, first.NRef())
+	}
+	fresh := ended(w.RunRecipe("cache", "frontend", "cache", "built", again.Args, true, AsYou))
+	same("Run fresh on the Work tab", fresh, again)
+	if fresh.Reused != nil || !fresh.Passed() || fresh.Kept != first.Kept {
+		t.Errorf("Run fresh on the Work tab: reused %+v, %s, kept %q (want %q)", fresh.Reused, fresh.Result(), fresh.Kept, first.Kept)
+	}
+
+	// From the Files and Runs pages: the same, asked of the capsule.
+	again = ended(w.RunIn("frontend", "cache", "built", fresh.Args, false, AsYou))
+	same("Run again on the Runs page", again, fresh)
+	if again.Reused == nil || again.Reused.From != fresh.NRef() {
+		t.Errorf("Run again on the Runs page: reused %+v, want from %s", again.Reused, fresh.NRef())
+	}
+	fresh = ended(w.RunIn("frontend", "cache", "built", again.Args, true, AsYou))
+	same("Run fresh on the Runs page", fresh, again)
+	if fresh.Reused != nil || !fresh.Passed() {
+		t.Errorf("Run fresh on the Runs page: reused %+v, %s", fresh.Reused, fresh.Result())
+	}
+
+	// A task whose args are fresh is run again with them, printing them.
+	_, said := ranWith(t, w, front, "echo", "two words", `it's`)
+	again = ended(w.RunIn("frontend", "cache", "echo", said.Args, false, AsYou))
+	same("Run again of echo", again, said)
+	if again.Tail(5) != "[two words]\n[it's]" {
+		t.Errorf("echo run again printed %q", again.Tail(5))
+	}
+}

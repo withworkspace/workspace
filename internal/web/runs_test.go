@@ -1,7 +1,10 @@
 package web
 
 import (
+	"bytes"
+	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -11,6 +14,7 @@ import (
 
 	"github.com/withworkspace/workspace/internal/config"
 	"github.com/withworkspace/workspace/internal/ops"
+	"github.com/withworkspace/workspace/internal/runs"
 	"github.com/withworkspace/workspace/internal/workspace"
 )
 
@@ -83,5 +87,66 @@ func TestFilesOpenForgetsAPageThatStoppedAsking(t *testing.T) {
 	}
 	if _, kept := f.seen["api/fix"]; kept {
 		t.Error("kept one nobody's asked about")
+	}
+}
+
+// A task's run says the args it was asked for with, and the Files and Runs
+// pages' Run again gives them back: the run it starts has them.
+func TestRunInWorktree_RunAgainGivesTheRunsArgsBack(t *testing.T) {
+	if _, err := runs.ReadProcs(); err != nil {
+		t.Skipf("processes can't be read here: %v", err)
+	}
+	s := startTest(t, t.TempDir(), &fakeWorkspace{}, nil)
+	s.App = testOps(s, ops.Options{}, func(_ *config.Config, ws *workspace.Workspace) { ws.RepoNames = []string{"api"} })
+	ground := filepath.Join(s.Root, "repos", "api", ".ground")
+	os.MkdirAll(ground, 0o755)
+	os.WriteFile(filepath.Join(ground, "ws.repo.toml"), []byte("[run.task.say]\ncommand = \"printf '<%s>'\"\n"), 0o644)
+	store := runs.Store{Root: s.Root}
+	t.Cleanup(func() {
+		list, _ := store.List()
+		for _, r := range list {
+			store.End(r)
+		}
+	})
+	asked := func(body RunInWorktree) RunDetail {
+		t.Helper()
+		data, _ := json.Marshal(body)
+		res := do(t, s, "POST", "/api/repos/api/worktrees/.ground/runs", true, func(r *http.Request) {
+			r.Body = io.NopCloser(bytes.NewReader(data))
+			r.ContentLength = int64(len(data))
+			r.Header.Set("Content-Type", "application/json")
+			r.Header.Set("Origin", s.Info().Origin())
+		})
+		defer res.Body.Close()
+		var d RunDetail
+		json.NewDecoder(res.Body).Decode(&d)
+		if res.StatusCode != 200 {
+			t.Fatalf("%+v: %d", body, res.StatusCode)
+		}
+		r, err := store.Find(d.Ref, "api", ".ground")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, done, err := store.WaitEnd(r, 10*time.Second, nil); err != nil || !done {
+			t.Fatalf("%s didn't end: %v", d.Ref, err)
+		}
+		var in WorktreeRunsInfo
+		getJSON(t, s, "/api/repos/api/worktrees/.ground/runs", &in)
+		if len(in.Runs) != 1 {
+			t.Fatalf("runs: %+v", in.Runs)
+		}
+		return in.Runs[0]
+	}
+	first := asked(RunInWorktree{Recipe: "say", Args: []string{"-run", "two words"}})
+	if strings.Join(first.Args, "|") != "-run|two words" || first.Command != "printf '<%s>' -run 'two words'" {
+		t.Fatalf("the run's args %q, command %s", first.Args, first.Command)
+	}
+	// Run again, as the page asks: the run's recipe, with its args.
+	again := asked(RunInWorktree{Recipe: first.Recipe, Args: first.Args})
+	if again.N != 2 || strings.Join(again.Args, "|") != "-run|two words" || again.Command != first.Command {
+		t.Errorf("Run again: #%d, args %q, command %s", again.N, again.Args, again.Command)
+	}
+	if plain := asked(RunInWorktree{Recipe: "say"}); len(plain.Args) != 0 || plain.Command != "printf '<%s>'" {
+		t.Errorf("Run with none: args %q, command %s", plain.Args, plain.Command)
 	}
 }

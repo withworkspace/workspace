@@ -756,7 +756,10 @@ type RunDetail struct {
 	Owner   string     `json:"owner"`
 	By      string     `json:"by,omitempty"`
 	Command string     `json:"command"`
-	Started time.Time  `json:"started"`
+	// Args are what a task's recipe was asked for with after -- (ws run
+	// test -- -run TestFoo): Command has them at its end, quoted.
+	Args    []string  `json:"args,omitempty"`
+	Started time.Time `json:"started"`
 	// Where it runs: its repo, and its worktree said as a name has it (a
 	// capsule's name, ground or silo); Dir is the folder.
 	Repo     string `json:"repo"`
@@ -843,7 +846,7 @@ type RunReused struct {
 // RunDetailOf is a run of the workspace at root as a page shows it.
 func RunDetailOf(r runs.Run, root string, now time.Time) RunDetail {
 	d := RunDetail{Ref: r.Ref(), Name: r.Name, Recipe: r.Recipe, Type: runs.Service, Link: router.RunAddress(root, r), Local: r.Link(), Port: r.Port, State: r.State,
-		Owner: string(r.Owner.Kind), By: r.By, Command: r.Command, Started: r.Created,
+		Owner: string(r.Owner.Kind), By: r.By, Command: r.Command, Args: r.Args, Started: r.Created,
 		Repo: r.Repo, Worktree: runs.Label(r.Worktree), Dir: r.Dir,
 		Mission: r.Owner.Mission, Step: r.Owner.Step, Crew: r.Owner.Crew, Conversation: r.Owner.Conversation, App: r.Owner.App,
 		OwnerPID: r.Owner.PID, OwnerCommand: r.Owner.Command, Also: len(r.Also), NeededBy: r.NeededBy}

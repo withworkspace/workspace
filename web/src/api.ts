@@ -62,7 +62,9 @@ import type {
   PRWritten,
   AppDetail,
   RunDetail,
+  RunInWorktree,
   RunPast,
+  RunStart,
   RunsInfo,
   WorktreeRunsInfo,
   SettingChange,
@@ -705,11 +707,16 @@ export const getRunPast = (ref: string) => getJSON<RunPast>(`/api/runs/past?ref=
 // getRunLog is the end of a run's output.
 export const getRunLog = (ref: string) => getJSON<RunLog>(`/api/runs/log?ref=${encodeURIComponent(ref)}`);
 
+// RecipeAsk is how a recipe's asked for, beyond its name: args go after
+// a task's command (ws run test -- <args>), as Run again and Run fresh
+// give a run's own back (againOf); fresh runs a cached task even where a
+// pass with its inputs is kept.
+export type RecipeAsk = { args?: string[]; fresh?: boolean };
+
 // runRecipe starts a capsule's recipe, for as long as someone has the
 // mission open (and 15 minutes after).
-// fresh runs a cached task even where a pass with its inputs is kept.
-export const runRecipe = (slug: string, repo: string, capsule: string, recipe: string, fresh?: boolean) =>
-  send<RunDetail>("POST", `/api/missions/${encodeURIComponent(slug)}/runs`, { repo, capsule, recipe, ...(fresh && { fresh }) });
+export const runRecipe = (slug: string, repo: string, capsule: string, recipe: string, ask: RecipeAsk = {}) =>
+  send<RunDetail>("POST", `/api/missions/${encodeURIComponent(slug)}/runs`, { repo, capsule, recipe, ...ask } satisfies RunStart);
 
 // getWorktreeRuns is what's running in a repo's ground or capsule, and
 // its recipes, for the Files page: each ask says the page has it open, so
@@ -717,10 +724,9 @@ export const runRecipe = (slug: string, repo: string, capsule: string, recipe: s
 export const getWorktreeRuns = (repo: string, name: string) => getJSON<WorktreeRunsInfo>(`${worktreeAPI(repo, name)}/runs`);
 
 // runInWorktree starts a ground's or capsule's recipe, for as long as
-// someone has it open on the Files page (and 15 minutes after). fresh runs
-// a cached task even where a pass with its inputs is kept.
-export const runInWorktree = (repo: string, name: string, recipe: string, fresh?: boolean) =>
-  send<RunDetail>("POST", `${worktreeAPI(repo, name)}/runs`, { recipe, ...(fresh && { fresh }) });
+// someone has it open on the Files page (and 15 minutes after).
+export const runInWorktree = (repo: string, name: string, recipe: string, ask: RecipeAsk = {}) =>
+  send<RunDetail>("POST", `${worktreeAPI(repo, name)}/runs`, { recipe, ...ask } satisfies RunInWorktree);
 
 // writePR has the PR writer write a capsule's pull request, for you to
 // read and change before you open it. It answers once it's written: a

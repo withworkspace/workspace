@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { Mission, RecipeInfo, RunDetail } from "../api";
-import { bare, came, commitSaid, forWhom, pickedIn, placeOf, placeRuns, plain, runId, runStatus, split, startedBy, took } from "./runRows";
+import { againOf, argsSaid, askedAs, bare, came, commitSaid, forWhom, pickedIn, placeOf, placeRuns, plain, runId, runStatus, split, startedBy, took } from "./runRows";
 
 const run = (more: Partial<RunDetail> = {}): RunDetail => ({
   ref: "web.cache.frontend",
@@ -185,5 +185,36 @@ describe("a place's runs", () => {
     expect(pickedIn(quiet, {})?.task?.n).toBe(3);
     expect(pickedIn(placeRuns([], [], recipes), {})?.service?.name).toBe("admin");
     expect(pickedIn(placeRuns([], [], []), {})).toBeUndefined();
+  });
+});
+
+describe("argsSaid", () => {
+  it("quotes each arg as ws runs it, a plain one as it is", () => {
+    expect(argsSaid(["-run", "TestFoo"])).toBe("-run TestFoo");
+    expect(argsSaid(["two words", `it's "so"`, "", "$HOME", "{a,b}", "a=b/c.d:e@f%g+h,i"])).toBe(`'two words' 'it'\\''s "so"' '' '$HOME' '{a,b}' a=b/c.d:e@f%g+h,i`);
+  });
+});
+
+// Run again and Run fresh ask for a run's recipe as it was asked for: with
+// the args it was run with, so the run started has them too.
+describe("againOf", () => {
+  const task = (more: Partial<RunDetail> = {}) => run({ type: "task", name: "test", recipe: "test", ...more });
+  it("gives Run again and Run fresh the run's own args", () => {
+    const r = task({ args: ["-run", "TestFoo"], command: "go test ./... -run TestFoo" });
+    expect(againOf(r)).toEqual({ args: ["-run", "TestFoo"] });
+    expect(againOf(r, true)).toEqual({ args: ["-run", "TestFoo"], fresh: true });
+  });
+  it("gives one run with none none", () => {
+    expect(againOf(task())).toEqual({});
+    expect(againOf(task({ args: [] }), true)).toEqual({ fresh: true });
+  });
+});
+
+describe("askedAs", () => {
+  it("is a recipe alone with no args, and apart from it with them", () => {
+    expect(askedAs("test")).toBe("test");
+    expect(askedAs("test", [])).toBe("test");
+    expect(askedAs("test", ["-run", "X"])).not.toBe("test");
+    expect(askedAs("test", ["-run X"])).not.toBe(askedAs("test", ["-run", "X"]));
   });
 });

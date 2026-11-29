@@ -1,0 +1,18 @@
+/* The args a task's run was asked for with, beside its name (RunArgs.tsx). */
+
+.args {
+  /* In a line short of room, the args are cut before the name beside
+     them is. */
+  flex-shrink: 100;
+  min-width: 0;
+  max-width: 100%;
+  overflow: hidden;
+  color: var(--fg);
+  font-size: var(--text-xs);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.dashes {
+  color: var(--dim);
+}

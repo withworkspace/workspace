@@ -1,4 +1,4 @@
-import type { Mission, RecipeInfo, RunDetail, Talk } from "../api";
+import type { Mission, RecipeAsk, RecipeInfo, RunDetail, Talk } from "../api";
 import type { StatusInfo } from "../ui/Status";
 
 // What the Runs page says of a run: who it's for, where it runs, each
@@ -105,6 +105,28 @@ export function took(ms: number | undefined): string {
   const two = (n: number) => String(n).padStart(2, "0");
   if (s < 3600) return `${Math.floor(s / 60)}m ${two(s % 60)}s`;
   return `${Math.floor(s / 3600)}h ${two(Math.floor((s % 3600) / 60))}m`;
+}
+
+// argsSaid is a run's args as the shell reads them back, as ws says
+// them (runs.ArgsSaid): each word as it is where every character is
+// plain, else in single quotes, each ' in it closed, escaped and opened
+// again.
+export function argsSaid(args: string[]): string {
+  return args.map((a) => (/^[A-Za-z0-9\-_./:=@%+,]+$/.test(a) ? a : `'${a.replaceAll("'", "'\\''")}'`)).join(" ");
+}
+
+// againOf is how a run is asked for again (Run again, or Run fresh): its
+// recipe, with the args it was asked for with, so what's started is run
+// as it was. fresh runs a cached task though a pass with its inputs is
+// kept.
+export function againOf(r: RunDetail, fresh?: boolean): RecipeAsk {
+  return { ...(r.args?.length && { args: r.args }), ...(fresh && { fresh }) };
+}
+
+// askedAs is a recipe and the args it was asked for with, as one key:
+// a run of it with other args is a run of its own, beside it.
+export function askedAs(recipe: string, args?: string[]): string {
+  return args?.length ? `${recipe}\0${args.join("\0")}` : recipe;
 }
 
 // came is what a task came to, in words: "passed in 42s", "failed (exit

@@ -10,6 +10,7 @@ import { humanError } from "../ui/strings";
 import { Time } from "../ui/Time";
 import { toast } from "../ui/toast";
 import { useWorkspace } from "../workspace/store";
+import { RunArgs } from "./RunArgs";
 import { RunCame } from "./RunCame";
 import { RunEnds } from "./RunEnds";
 import { RunLink } from "./RunLink";
@@ -25,7 +26,8 @@ import { SaidTo } from "./SaidTo";
 import { Text } from "../ui/Text";
 
 // RunsRow is one run on the Runs page: a service with where it answers,
-// what it needs and when it ends, or a task with what it came to, the
+// what it needs and when it ends, or a task with the args it was asked
+// for with, what it came to, the
 // reports it kept and the check it was run for; its output opened under
 // it, and Stop (or Clear, once it's ended). show is the page's ?show=:
 // the run it names is open, and brought into view.
@@ -78,6 +80,7 @@ export function RunsRow({ r, up, reload, show }: { r: RunDetail; up: Set<string>
       nameTitle={r.nref ?? r.ref}
       top={
         <>
+          <RunArgs args={r.args} />
           {task ? (
             <RunCame result={r.result}>
               {came(r)}

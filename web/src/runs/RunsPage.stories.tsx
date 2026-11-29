@@ -7,6 +7,7 @@ import { GroupHead } from "../ui/GroupHead";
 import { Icon } from "../ui/Icon";
 import { PageHead } from "../ui/PageHead";
 import { Printed } from "../ui/Printed";
+import { RunArgs } from "./RunArgs";
 import { RunCame } from "./RunCame";
 import { RunEnds } from "./RunEnds";
 import { RunLink } from "./RunLink";
@@ -127,7 +128,7 @@ function ServiceRow({ up = true, open: opened = false, needs = false }: { up?: b
   );
 }
 
-function TaskRow({ result, open: opened = false }: { result: "passed" | "failed" | "running" | "stopped"; open?: boolean }) {
+function TaskRow({ result, open: opened = false, args }: { result: "passed" | "failed" | "running" | "stopped"; open?: boolean; args?: string[] }) {
   const [open, setOpen] = useState(opened);
   const [picked, setPicked] = useState(3);
   const came = result === "passed" ? "passed in 2.1s" : result === "failed" ? "failed (exit 1) in 0.4s" : result === "running" ? "running" : "stopped";
@@ -138,6 +139,7 @@ function TaskRow({ result, open: opened = false }: { result: "passed" | "failed"
       name={result === "failed" ? "lint" : "test"}
       top={
         <>
+          <RunArgs args={args} />
           <RunCame result={result}>
             {came}
             {result !== "running" && <Text dim>, 4 minutes ago</Text>}
@@ -172,8 +174,18 @@ function TaskRow({ result, open: opened = false }: { result: "passed" | "failed"
             <RunCame as="dd" result={result}>
               {came}
             </RunCame>
+            {args && (
+              <>
+                <dt>Args</dt>
+                <dd>
+                  <RunArgs args={args} />
+                </dd>
+              </>
+            )}
             <dt>Command</dt>
-            <Text as="dd" mono>go test -coverprofile=cover.out ./...</Text>
+            <Text as="dd" mono>
+              go test -coverprofile=cover.out ./...{args && ` ${args.join(" ")}`}
+            </Text>
             <dt>Commit</dt>
             <dd>
               <Text mono>3f2a91c0b7de</Text>
@@ -341,6 +353,7 @@ export const Rows: StoryObj = {
         <TaskRow result="running" />
         <TaskRow result="stopped" />
         <TaskRow result="passed" open />
+        <TaskRow result="passed" args={["-run", "TestGreet"]} open />
         <SiloRow />
         <SiloRow trouble />
         <EndedRow />

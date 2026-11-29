@@ -1,11 +1,11 @@
 import { useState } from "react";
 import { useSearchParams } from "react-router";
-import { endRun, type RecipeInfo, type RunDetail, runInWorktree, type WorktreeRunsInfo } from "../api";
+import { endRun, type RecipeAsk, type RecipeInfo, type RunDetail, runInWorktree, type WorktreeRunsInfo } from "../api";
 import type { Reload } from "../load";
 import { ServiceItem, TaskItem } from "../runs/RunItem";
 import { RecipePanel } from "../runs/RecipePanel";
 import { RunPanel } from "../runs/RunPanel";
-import { pickedIn, placeRuns, runId, type ServiceRow } from "../runs/runRows";
+import { againOf, askedAs, pickedIn, placeRuns, runId, type ServiceRow } from "../runs/runRows";
 import { Button } from "../ui/Button";
 import { Empty } from "../ui/Empty";
 import { Icon } from "../ui/Icon";
@@ -52,7 +52,9 @@ export function WorktreeRuns({ repo, name, value, reload }: { repo: string; name
 
   const place = placeRuns(value.runs, value.past, value.recipes);
   const recipes = new Map(value.recipes.map((rc) => [rc.name, rc]));
-  const running = new Set(value.runs.filter((r) => r.state === "running").map((r) => r.recipe ?? r.name));
+  // A recipe running with args is a run of its own: it's the same run
+  // only with the same args.
+  const running = new Set(value.runs.filter((r) => r.state === "running").map((r) => askedAs(r.recipe ?? r.name, r.args)));
   const taskRecipes = value.recipes.filter((rc) => rc.type === "task");
   const latest = new Set(value.runs.map(runId));
   const picked = pickedIn(place, ask);
@@ -79,9 +81,9 @@ export function WorktreeRuns({ repo, name, value, reload }: { repo: string; name
   };
   const show = (pick?: { service: string } | { run: string }) => setParams(to(pick).search.slice(1), { replace: true });
 
-  const start = (recipe: string, b: Busy, fresh?: boolean) => {
+  const start = (recipe: string, b: Busy, ask?: RecipeAsk) => {
     setBusy(b);
-    runInWorktree(repo, name, recipe, fresh)
+    runInWorktree(repo, name, recipe, ask)
       .then((r) => {
         if (r.type !== "task") toast(r.up ? `${r.name} is up on ${r.port}` : `${r.name} starting on ${r.port}`, { tone: "done" });
         show(r.type === "task" ? { run: runId(r) } : { service: r.recipe ?? r.name });
@@ -101,9 +103,13 @@ export function WorktreeRuns({ repo, name, value, reload }: { repo: string; name
       .catch((e: Error) => toast(humanError(e.message), { tone: "danger" }))
       .finally(() => setBusy(undefined));
   };
-  // again is how a run that's ended is run again: its recipe, if it's
-  // still one of this place's, and isn't running now.
-  const again = (r: RunDetail) => (r.state !== "running" && r.recipe && recipes.has(r.recipe) && !running.has(r.recipe) ? (fresh?: boolean) => start(r.recipe!, { id: runId(r), what: "again" }, fresh) : undefined);
+  // again is how a run that's ended is run again: its recipe with its
+  // args (againOf), if it's still one of this place's, and isn't running
+  // so now.
+  const again = (r: RunDetail) =>
+    r.state !== "running" && r.recipe && recipes.has(r.recipe) && !running.has(askedAs(r.recipe, r.args))
+      ? (fresh?: boolean) => start(r.recipe!, { id: runId(r), what: "again" }, againOf(r, fresh))
+      : undefined;
 
   const isPicked = (s: ServiceRow | RunDetail) => !narrow && (picked?.service === s || picked?.task === s);
   const services = (title: string, rows: ServiceRow[]) =>

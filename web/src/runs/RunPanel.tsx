@@ -8,6 +8,7 @@ import { Spinner } from "../ui/Spinner";
 import { capital } from "../ui/strings";
 import { Time } from "../ui/Time";
 import { checkSaid, shownAs, standing } from "./panelWords";
+import { RunArgs } from "./RunArgs";
 import { RunOutput } from "./RunOutput";
 import { RunPanelBody, runPanelLogClass, runPanelWaitingLogClass } from "./RunPanelBody";
 import { RunPanelAside, RunPanelCommand, RunPanelFact, RunPanelFacts, RunPanelReports } from "./RunPanelFacts";
@@ -34,7 +35,8 @@ import { Text, textClass } from "../ui/Text";
 // What's done to it is the page's (onStop, onRunAgain, onClear: each
 // left out where it can't be done), busy saying which is under way. A
 // reused task's Run again is Run fresh: asked again, it would only be
-// reused again, so onRunAgain is given whether to run it fresh.
+// reused again, so onRunAgain is given whether to run it fresh. Either
+// asks for it with the args it was run with, which it shows.
 // back is the way to the list, where there's no room for both.
 //
 // It knows which view is shown, and maps the run onto the RunPanel…
@@ -95,7 +97,7 @@ export function RunPanel({
             size="small"
             disabled={!!busy}
             onClick={() => onRunAgain(!!r.reused)}
-            title={r.reused ? "Run it, though a pass with the same inputs is kept" : r.recipe ? `Run ${r.recipe} again` : "Run again"}
+            title={`${r.reused ? "Run it, though a pass with the same inputs is kept" : r.recipe ? `Run ${r.recipe} again` : "Run again"}${r.args?.length ? `, with the same args` : ""}`}
           >
             {busy === "again" ? <Spinner size={11} /> : <Icon name="play" size={11} />} {r.reused ? "Run fresh" : "Run again"}
           </Button>
@@ -203,6 +205,11 @@ export function RunPanel({
                 </Chip>
               ))}
             </RunPanelReports>
+          </RunPanelFact>
+        )}
+        {(r.args?.length ?? 0) > 0 && (
+          <RunPanelFact label="Args">
+            <RunArgs args={r.args} />
           </RunPanelFact>
         )}
         <RunPanelFact label="Command" wide>

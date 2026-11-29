@@ -184,8 +184,27 @@ command = "sleep 300"
 	if res.Err != nil || !strings.Contains(res.Stdout, `<-run><two words><it's "so">`) {
 		t.Fatalf("ws run say -- …: %v\n%s%s", res.Err, res.Stdout, res.Stderr)
 	}
+	// The line it ends with says them, quoted as they're run, and so do
+	// ws run ls, ws run show and its JSON.
+	said := `-run 'two words' 'it'\''s "so"'`
+	if !strings.Contains(res.Stderr, "say.feat.api#1 passed") || !strings.Contains(res.Stderr, ", with args "+said+".") {
+		t.Errorf("the run line: %s", res.Stderr)
+	}
+	if res := testutil.RunCommand(t, w.Root, nil, "run", "ls"); !strings.Contains(res.Stdout, "say.feat.api#1 -- "+said) {
+		t.Errorf("ws run ls: %s%s", res.Stdout, res.Stderr)
+	}
+	if res := testutil.RunCommand(t, w.Root, nil, "run", "show", "say"); !strings.Contains(res.Stdout, "args     "+said+"\n") {
+		t.Errorf("ws run show say: %s%s", res.Stdout, res.Stderr)
+	}
+	if res := testutil.RunCommand(t, w.Root, nil, "run", "show", "--json", "say"); !strings.Contains(res.Stdout, `"args": [`) || !strings.Contains(res.Stdout, `"two words"`) {
+		t.Errorf("ws run show --json say: %s%s", res.Stdout, res.Stderr)
+	}
 	if res := testutil.RunCommand(t, w.Root, nil, "run", "--for", "none", "say", "--"); res.Err != nil || !strings.Contains(res.Stdout, "<>") {
 		t.Errorf("ws run say --, with no args: %v\n%s%s", res.Err, res.Stdout, res.Stderr)
+	}
+	// Run again without, the run with args is behind it, said with them.
+	if res := testutil.RunCommand(t, w.Root, nil, "run", "show", "say"); strings.Contains(res.Stdout, "args     ") || !strings.Contains(res.Stdout, "#1  ") || !strings.Contains(res.Stdout, "-- "+said) {
+		t.Errorf("ws run show say, run again without args: %s%s", res.Stdout, res.Stderr)
 	}
 	res = testutil.RunCommand(t, w.Root, nil, "run", "--wait", "0", "web", "--", "--verbose")
 	if res.Err == nil || !strings.Contains(res.Err.Error(), "web is a service, and services take no args") {

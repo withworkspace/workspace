@@ -5167,6 +5167,11 @@ export interface RunDetail {
     owner: string;
     by?: string;
     command: string;
+    /**
+     * Args are what a task's recipe was asked for with after -- (ws run
+     * test -- -run TestFoo): Command has them at its end, quoted.
+     */
+    args?: string[];
     started: string;
     /**
      * Where it runs: its repo, and its worktree said as a name has it (a
@@ -5214,8 +5219,9 @@ export interface RunDetail {
 export interface RunInWorktree {
     recipe: string;
     /**
-     * Fresh runs a cached task even where a pass with its inputs is kept.
+     * Args and Fresh are as RunStart's.
      */
+    args?: string[];
     fresh?: boolean;
 }
 
@@ -5324,6 +5330,11 @@ export interface RunStart {
     repo: string;
     capsule: string;
     recipe: string;
+    /**
+     * Args go after a task's command (ws run test -- <args>): Run again
+     * and Run fresh give the run's own, so it's asked for as it was.
+     */
+    args?: string[];
     /**
      * Fresh runs a cached task even where a pass with its inputs is kept.
      */

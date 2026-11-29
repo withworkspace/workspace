@@ -5,7 +5,8 @@ import { Copyable } from "../ui/Copyable";
 import { Time } from "../ui/Time";
 import { RunCame } from "./RunCame";
 import { RunOutput } from "./RunOutput";
-import { came, commitSaid, took } from "./runRows";
+import { RunArgs } from "./RunArgs";
+import { againOf, argsSaid, came, commitSaid, took } from "./runRows";
 import { RunsPageCache } from "./RunsPageCache";
 import { RunsPageFacts } from "./RunsPageFacts";
 import { RunsPageMore, runsPageLogClass } from "./RunsPageMore";
@@ -17,7 +18,7 @@ import { Text } from "../ui/Text";
 // latest first, one of them picked; that one's facts, and all it printed.
 // show, if it names a run of this task (ref#n), picks it. A cached one
 // says what the cache made of it, and its latest, where it was reused,
-// can be run fresh.
+// can be run fresh, with the args it was run with.
 export function RunsTaskMore({ r, by, show }: { r: RunDetail; by?: string; show: string }) {
   const live = r.state === "running";
   const { value } = useLoaded(() => getRunPast(r.ref), [r.ref, r.n, r.state], { keep: true });
@@ -31,7 +32,7 @@ export function RunsTaskMore({ r, by, show }: { r: RunDetail; by?: string; show:
   const canFresh = one.nref === r.nref && !!one.reused && !!r.recipe && !!r.repo && r.worktree !== "silo" && !live;
   const fresh = () => {
     setBusy(true);
-    runInWorktree(r.repo, worktree, r.recipe!, true)
+    runInWorktree(r.repo, worktree, r.recipe!, againOf(one, true))
       .then((started) => setPicked(started.nref ?? started.ref))
       .finally(() => setBusy(false));
   };
@@ -47,7 +48,7 @@ export function RunsTaskMore({ r, by, show }: { r: RunDetail; by?: string; show:
               at={x.ended ?? x.started}
               on={x.nref === one.nref}
               onPick={() => setPicked(x.nref ?? x.ref)}
-              title={`Run ${x.n}: ${came(x)}${x.commit ? `, at ${commitSaid(x)}` : ""}`}
+              title={`Run ${x.n}${x.args?.length ? ` with args ${argsSaid(x.args)}` : ""}: ${came(x)}${x.commit ? `, at ${commitSaid(x)}` : ""}`}
             />
           ))}
         </RunsPagePast>
@@ -62,6 +63,14 @@ export function RunsTaskMore({ r, by, show }: { r: RunDetail; by?: string; show:
             </Text>
           )}
         </RunCame>
+        {(one.args?.length ?? 0) > 0 && (
+          <>
+            <dt>Args</dt>
+            <dd>
+              <RunArgs args={one.args} />
+            </dd>
+          </>
+        )}
         <dt>Command</dt>
         <Text as="dd" mono>
           <Copyable text={one.command}>{one.command}</Copyable>
