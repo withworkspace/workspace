@@ -1823,3 +1823,43 @@ func TestConversationTurnFor(t *testing.T) {
 		t.Errorf("past the most: %v", cfg.Conversation.TurnFor())
 	}
 }
+
+// A task says what a run of it asked for with args is: fresh, unsaid, or
+// cached, which only a cached task can be. Anything else is said, and read
+// as fresh.
+func TestParseRepoConfig_ATaskSaysWhatItsArgsAre(t *testing.T) {
+	path := filepath.Join(t.TempDir(), RepoFileName)
+	os.WriteFile(path, []byte(`
+[run.task.test]
+command = "go test ./..."
+inputs = ["."]
+args = "cached"
+
+[run.task.lint]
+command = "golangci-lint run"
+inputs = ["."]
+
+[run.task.vet]
+command = "go vet ./..."
+args = "cached"
+
+[run.task.build]
+command = "go build ./..."
+inputs = ["."]
+args = "kept"
+`), 0o644)
+	cfg, err := ParseRepoConfig(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	all := cfg.Run.Recipes()
+	for name, want := range map[string]bool{"test": true, "lint": false, "vet": false, "build": false} {
+		if got := all[name].ArgsCached(); got != want {
+			t.Errorf("%s: args cached %v, want %v", name, got, want)
+		}
+	}
+	want := []string{`ws.repo.toml: run.task.build.args = "kept" (must be "fresh" or "cached": read as "fresh")`}
+	if !slices.Equal(cfg.Unknown, want) {
+		t.Errorf("unread:\n%s\nwant:\n%s", strings.Join(cfg.Unknown, "\n"), strings.Join(want, "\n"))
+	}
+}

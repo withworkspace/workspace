@@ -66,6 +66,87 @@ func RecipeOf(command string) string {
 	return ""
 }
 
+// runRecipeArgs is a command that asks for one of a repo's own recipes
+// with args after --: ws run test -- -run TestFoo.
+var runRecipeArgs = regexp.MustCompile(`^ws\s+run\s+([a-z0-9][a-z0-9_-]*)\s+--(?:\s+(.*))?$`)
+
+// RecipeArgsOf is the recipe a command asks for, and its args, when it's
+// `ws run <recipe>` alone or with args after -- (`ws run test -- -run
+// 'Foo|Bar'`), each word as the shell reads it: ok is false for any other
+// command, or args with more in them than words (a pipe, a $variable),
+// which are the shell's to run.
+func RecipeArgsOf(command string) (recipe string, args []string, ok bool) {
+	if r := RecipeOf(command); r != "" {
+		return r, nil, true
+	}
+	m := runRecipeArgs.FindStringSubmatch(strings.TrimSpace(command))
+	if m == nil {
+		return "", nil, false
+	}
+	args, ok = shellWords(m[2])
+	if !ok {
+		return "", nil, false
+	}
+	return m[1], args, true
+}
+
+// shellWords is s split into words as /bin/sh would, where it's only
+// words: plain, in single or double quotes, or with a \ before a
+// character. ok is false for what the shell does more with ($, `, a
+// pipe, a redirect, a ; or &, a pattern, a quote left open).
+func shellWords(s string) (words []string, ok bool) {
+	var word strings.Builder
+	in := false // a word is begun, if only by ''
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		switch {
+		case c == ' ' || c == '\t' || c == '\n':
+			if in {
+				words, in = append(words, word.String()), false
+				word.Reset()
+			}
+		case c == '\'':
+			end := strings.IndexByte(s[i+1:], '\'')
+			if end < 0 {
+				return nil, false
+			}
+			word.WriteString(s[i+1 : i+1+end])
+			i, in = i+1+end, true
+		case c == '"':
+			i++
+			for ; i < len(s) && s[i] != '"'; i++ {
+				switch {
+				case s[i] == '$' || s[i] == '`':
+					return nil, false
+				case s[i] == '\\' && i+1 < len(s) && strings.IndexByte("\"\\$`", s[i+1]) >= 0:
+					i++
+				}
+				word.WriteByte(s[i])
+			}
+			if i >= len(s) {
+				return nil, false
+			}
+			in = true
+		case c == '\\':
+			if i+1 >= len(s) {
+				return nil, false
+			}
+			i++
+			word.WriteByte(s[i])
+			in = true
+		case strings.IndexByte("$`|&;<>()*?[]{}~#!", c) >= 0:
+			return nil, false
+		default:
+			word.WriteByte(c)
+			in = true
+		}
+	}
+	if in {
+		words = append(words, word.String())
+	}
+	return words, true
+}
+
 // checkCommand is a check that's a command: `go test ./...` passes.
 var checkCommand = regexp.MustCompile("^`([^`]+)`\\s+(passes|fails)\\b\\s*(.*)$")
 

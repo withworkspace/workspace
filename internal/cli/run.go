@@ -38,7 +38,7 @@ func newRunCmd() *cobra.Command {
 	var task, fresh bool
 	var timeout time.Duration
 	cmd := &cobra.Command{
-		Use:   "run [flags] [<recipe> | -- <command>]",
+		Use:   "run [flags] [<recipe> [-- <args>] | -- <command>]",
 		Short: "Run a dev server on a free port, ended for you when its owner goes, or a task (tests, lint) kept for what it came to",
 		Long: `ws run starts a command where you stand (a capsule, .ground or .silo) on a
 free port, and ends it for you: when its owner goes, or when its time is
@@ -64,6 +64,15 @@ stop, run where it ran once it's ended). ws run alone lists them:
 A recipe runs once in a worktree: asked for where it's running already,
 ws run gives you that run, and it's then yours as well as whoever
 started it, ended only once all of you have gone.
+
+A task's recipe takes args after --, put after its command, each quoted
+for the shell (as just and npm run do):
+
+  ws run test -- -run TestFoo ./internal/ops/
+
+A run with args is another run: asked for while one with other args (or
+none) is running, it's started beside it (test-2), not joined. What it's
+run after is run without them. A service takes none.
 
 A recipe can say what it needs running first, and how it's told where:
 
@@ -130,6 +139,11 @@ a reuse won't put those back. Only a pass is kept, and only a task that
 needs no running services is cached. --fresh runs it anyway, and keeps
 this run in place of the pass; ws run cache lists what's kept.
 
+Its inputs can't see what args point at (-- --config other.json), so a
+run of it with args is always run, and its pass isn't kept, unless its
+recipe says args = "cached": it's then keyed with its args, and kept, as
+one with none is. A pass with args is never a check's pass.
+
 A task can be run after others of the same worktree:
 
   [run.task.coverage]
@@ -183,11 +197,23 @@ isn't the daemon's child, so restarting ws leaves it running.`,
 			if len(args) == 0 {
 				return listRecipes(here, recipes)
 			}
-			if _, ok := recipes[args[0]]; !ok && len(args) == 1 && cmd.ArgsLenAtDash() < 0 && typelessRecipe(w, here, args[0]) {
+			// ws run test, or ws run test -- <args>: a recipe, with args
+			// for its command. ws run -- test is a command. Flags end at
+			// the first word that isn't one, so a -- after it is one of
+			// the words: it's read here.
+			atDash := cmd.ArgsLenAtDash()
+			if atDash < 0 && len(args) >= 2 && args[1] == "--" {
+				args, atDash = slices.Delete(slices.Clone(args), 1, 2), 1
+			}
+			asRecipe := len(args) == 1 && atDash < 0 || atDash == 1
+			if _, ok := recipes[args[0]]; !ok && asRecipe && typelessRecipe(w, here, args[0]) {
 				return fmt.Errorf("[run.%s] in %s isn't read: a recipe is a service or a task, and is written as one, [run.service.%s] or [run.task.%s]", args[0], recipeFileOf(here), args[0], args[0])
 			}
-			if err := wordsAfterRecipe(recipes, args, cmd.ArgsLenAtDash()); err != nil {
+			if err := wordsAfterRecipe(recipes, args, atDash); err != nil {
 				return err
+			}
+			if _, ok := recipes[args[0]]; !ok && atDash == 1 {
+				return fmt.Errorf("%s is no recipe in %s (ws run lists them): args after -- are a recipe's, and a command goes after -- alone (ws run -- %s)", args[0], recipeFileOf(here), commandOf(args))
 			}
 			ask := ops.RunAsk{Command: commandOf(args)}
 			if task {
@@ -196,14 +222,17 @@ isn't the daemon's child, so restarting ws leaves it running.`,
 			// forHere is where its owner is asked after: where it runs,
 			// which for a silo's recipe is the silo.
 			forHere := here
-			if recipe, ok := recipes[args[0]]; ok && len(args) == 1 && cmd.ArgsLenAtDash() < 0 {
+			if recipe, ok := recipes[args[0]]; ok && asRecipe {
 				if strings.TrimSpace(recipe.Command) == "" {
 					return fmt.Errorf("%s in %s has no command", recipe.Table(args[0]), recipeFileOf(here))
 				}
 				if task {
 					return fmt.Errorf("--task is for a command: %s is a recipe, which is a %s by where it's written (%s)", args[0], recipe.Type, recipe.Table(args[0]))
 				}
-				ask = ops.RunAsk{Recipe: args[0], Fresh: fresh}
+				ask = ops.RunAsk{Recipe: args[0], Args: args[1:], Fresh: fresh}
+				if len(ask.Args) == 0 {
+					ask.Args = nil
+				}
 				if fresh && !recipe.Cached() {
 					return fmt.Errorf("--fresh runs a cached task when a pass is kept: %s names no inputs, so it's always run", args[0])
 				}
@@ -454,7 +483,8 @@ func reportsKept(r runs.Run) []string {
 // wordsAfterRecipe refuses words after a recipe's name with no -- before
 // them: ws run build --fresh would otherwise be the command "build
 // --fresh", a service, which takes build's name and loses its results.
-// Flags go before the recipe; a command of that name goes after --.
+// Flags go before the recipe, args for its command after -- (ws run build
+// -- --fresh), and a command of that name after -- alone.
 func wordsAfterRecipe(recipes map[string]config.RunRecipe, args []string, atDash int) error {
 	if len(args) < 2 || atDash >= 0 {
 		return nil
@@ -462,7 +492,7 @@ func wordsAfterRecipe(recipes map[string]config.RunRecipe, args []string, atDash
 	if _, ok := recipes[args[0]]; !ok {
 		return nil
 	}
-	return fmt.Errorf("%s is a recipe, and nothing goes after its name: flags go before it (ws run %s %s), and a command of that name after -- (ws run -- %s)", args[0], strings.Join(args[1:], " "), args[0], strings.Join(args, " "))
+	return fmt.Errorf("%s is a recipe, and what goes after its name goes after --: flags go before it (ws run %s %s), args for its command after -- (ws run %s -- %s), and a command of that name after -- alone (ws run -- %s)", args[0], strings.Join(args[1:], " "), args[0], args[0], strings.Join(args[1:], " "), strings.Join(args, " "))
 }
 
 // withOf is --with's pairs, by need: api=ground, api=https://staging….

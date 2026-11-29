@@ -36,6 +36,12 @@ type RunAsk struct {
 	// Recipe names one of the worktree's recipes; Command is run as it's
 	// said, when there's no recipe.
 	Recipe, Command string
+	// Args are put after a task's recipe's command, each quoted (ws run
+	// test -- -run TestFoo): a run with other args is another run, and
+	// what's kept of it is as its recipe's args says (config.ArgsFresh,
+	// ArgsCached). Its afters are run without them, and a service takes
+	// none.
+	Args []string
 	// Type is which sort of run a command's is: runs.Task for one that
 	// ends by itself and is kept for what it came to. A recipe says its
 	// own.
@@ -114,6 +120,9 @@ func (w *Workspace) StartRun(a RunAsk) (RunUp, error) {
 	if a.Recipe == "" && len(a.With) > 0 {
 		return RunUp{}, invalid("--with says what meets a recipe's need: a command has none")
 	}
+	if a.Recipe == "" && len(a.Args) > 0 {
+		return RunUp{}, invalid("args are put after a task's recipe's command: a command says its own")
+	}
 	if a.Mission == "" {
 		if m, ok := w.Missions.FindByCapsule(a.Repo, a.Worktree); ok {
 			a.Mission = m.Slug
@@ -159,6 +168,9 @@ func (w *Workspace) startRun(a RunAsk, above []string) (RunUp, error) {
 	if rc.Where == "silo" && a.Repo == "" {
 		return RunUp{}, invalid("%s in %s: where = \"silo\" is only for a repo's recipe", rc.Table(a.Recipe), config.FileName)
 	}
+	if len(a.Args) > 0 && !rc.IsTask() {
+		return RunUp{}, refused("service-args", "%s is a service, and services take no args: what follows -- after a recipe's name is for a task's command. Say them in its command in %s, or run it as a command of your own (ws run -- …)", a.Recipe, recipeFile(a.Repo))
+	}
 	typ := runs.Service
 	if rc.IsTask() {
 		typ = runs.Task
@@ -190,12 +202,13 @@ func (w *Workspace) startRun(a RunAsk, above []string) (RunUp, error) {
 		}
 	}
 
-	if old, ok := w.runningRecipe(a.Repo, a.Worktree, a.Recipe); ok {
+	if old, ok := w.runningRecipe(a.Repo, a.Worktree, a.Recipe, a.Args); ok {
 		return w.runAgain(a, old, above)
 	}
 
 	// What it's run after, then: a cached task asked for with a pass's
-	// inputs is that pass.
+	// inputs is that pass. With args, it's cached only where its recipe
+	// says so, as its inputs can't see what they point at.
 	var notes []string
 	var cache taskCache
 	var afters []runs.After
@@ -205,7 +218,9 @@ func (w *Workspace) startRun(a RunAsk, above []string) (RunUp, error) {
 			return RunUp{}, err
 		}
 	}
-	if rc.Cached() {
+	if rc.Cached() && len(a.Args) > 0 && !rc.ArgsCached() {
+		notes = append(notes, fmt.Sprintf("%s is given args, so it's run, and its pass isn't kept: args = %q in %s keeps it.", a.Recipe, config.ArgsCached, rc.Table(a.Recipe)))
+	} else if rc.Cached() {
 		if cache = w.cacheFor(a, rc, afters); cache.why != "" {
 			notes = append(notes, cache.why)
 		}
@@ -292,13 +307,14 @@ func (w *Workspace) startRun(a RunAsk, above []string) (RunUp, error) {
 			}
 		}
 	}
+	command = runs.WithArgs(command, a.Args) // after {need}s are said: an arg is as it's written
 	name := a.Name
 	if name == "" {
 		name = a.Recipe
 	}
 	st := runs.Start{
 		Name: name, Repo: a.Repo, Worktree: a.Worktree, Dir: a.Dir,
-		Command: command, Recipe: a.Recipe, Ready: rc.Ready, Stop: rc.Stop,
+		Command: command, Args: a.Args, Recipe: a.Recipe, Ready: rc.Ready, Stop: rc.Stop,
 		Owner: a.Owner, TTL: a.TTL, By: a.By, Env: env, Needs: needs, Hold: a.hold, Check: a.Check, Chain: a.Chain,
 	}
 	if typ == runs.Task {
@@ -410,11 +426,12 @@ func (w *Workspace) runAgain(a RunAsk, old runs.Run, above []string) (RunUp, err
 	return up, nil
 }
 
-// runningRecipe is the run of recipe that's running in repo's worktree.
-func (w *Workspace) runningRecipe(repo, worktree, recipe string) (runs.Run, bool) {
+// runningRecipe is the run of recipe that's running in repo's worktree,
+// asked for with args (none for none).
+func (w *Workspace) runningRecipe(repo, worktree, recipe string, args []string) (runs.Run, bool) {
 	all, _ := w.runStore().List()
 	for _, r := range all {
-		if r.State == runs.Running && r.Repo == repo && r.Worktree == worktree && r.Recipe == recipe {
+		if r.State == runs.Running && r.Repo == repo && r.Worktree == worktree && r.Recipe == recipe && runs.SameArgs(r.Args, args) {
 			return r, true
 		}
 	}

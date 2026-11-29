@@ -169,6 +169,43 @@ stop = "echo stopped $PORT > stopped.txt"
 	}
 }
 
+// A task's recipe takes args after --, put after its command as words;
+// a service takes none, and a name that's no recipe's takes none either.
+func TestRun_ATaskTakesArgsAfterDashes(t *testing.T) {
+	w, dir := runsWorkspace(t)
+	os.WriteFile(filepath.Join(dir, "ws.repo.toml"), []byte(`
+[run.task.say]
+command = "printf '<%s>'"
+
+[run.service.web]
+command = "sleep 300"
+`), 0o644)
+	res := testutil.RunCommand(t, w.Root, nil, "run", "--for", "none", "say", "--", "-run", "two words", `it's "so"`)
+	if res.Err != nil || !strings.Contains(res.Stdout, `<-run><two words><it's "so">`) {
+		t.Fatalf("ws run say -- …: %v\n%s%s", res.Err, res.Stdout, res.Stderr)
+	}
+	if res := testutil.RunCommand(t, w.Root, nil, "run", "--for", "none", "say", "--"); res.Err != nil || !strings.Contains(res.Stdout, "<>") {
+		t.Errorf("ws run say --, with no args: %v\n%s%s", res.Err, res.Stdout, res.Stderr)
+	}
+	res = testutil.RunCommand(t, w.Root, nil, "run", "--wait", "0", "web", "--", "--verbose")
+	if res.Err == nil || !strings.Contains(res.Err.Error(), "web is a service, and services take no args") {
+		t.Errorf("ws run web -- --verbose: %v\n%s%s", res.Err, res.Stdout, res.Stderr)
+	}
+	res = testutil.RunCommand(t, w.Root, nil, "run", "--wait", "0", "sya", "--", "-v")
+	if res.Err == nil || !strings.Contains(res.Err.Error(), "sya is no recipe in ws.repo.toml") || !strings.Contains(res.Err.Error(), "ws run -- sya -v") {
+		t.Errorf("ws run sya -- -v: %v\n%s%s", res.Err, res.Stdout, res.Stderr)
+	}
+	res = testutil.RunCommand(t, w.Root, nil, "run", "say", "-v")
+	if res.Err == nil || !strings.Contains(res.Err.Error(), "args for its command after -- (ws run say -- -v)") {
+		t.Errorf("ws run say -v: %v", res.Err)
+	}
+	for _, r := range lsJSON(t, w) {
+		if r["name"] == "web" {
+			t.Errorf("web was started: %v", r)
+		}
+	}
+}
+
 func TestRun_CrewsRunIsTheirStepsUntilItPasses(t *testing.T) {
 	w, _ := runsWorkspace(t)
 	missions := mission.Store{Root: w.Root}

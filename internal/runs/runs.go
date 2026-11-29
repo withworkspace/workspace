@@ -164,8 +164,14 @@ type Record struct {
 	// .ground or .silo.
 	Worktree string `json:"worktree"`
 	// Dir is where its command runs.
-	Dir     string `json:"dir"`
+	Dir string `json:"dir"`
+	// Command is what's run, as it's run: a recipe's with its Args after
+	// it, quoted.
 	Command string `json:"command"`
+	// Args are what a task's recipe was asked for with after --, each a
+	// word (ws run test -- -run TestFoo): a run of the recipe with other
+	// args is another run, joined, keyed and kept apart from it.
+	Args []string `json:"args,omitempty"`
 	// Recipe is the recipe ([run.service.<name>], [run.task.<name>]) it was
 	// started from, if it was.
 	// Ready and Stop are that recipe's (config.RunRecipe).
@@ -869,9 +875,10 @@ func NameFor(command string) string {
 // that has ended gives up its name (and its folder) to the new one.
 //
 // With recipe said, the run is that recipe's, which runs once in a
-// worktree: where a run of it holds the name already, or is being started
-// under it this moment by another ws, that run is returned (running) and
-// nothing is claimed.
+// worktree for the same args: where a run of it with args holds the name
+// already, or is being started under it this moment by another ws, that
+// run is returned (running) and nothing is claimed. One with other args
+// keeps its name, and this one is given the next.
 //
 // With task said, a task of the name that has ended isn't lost to the new
 // one: it's put behind it (archive), and n is the new one's number.
@@ -879,7 +886,7 @@ func NameFor(command string) string {
 // Claims in one worktree are made one at a time (claimLock): one that
 // puts an ended run behind and takes its name can't be caught between,
 // by another taking the name or putting the new folder behind.
-func (s Store) claim(repo, worktree, want, recipe string, task bool) (name, dir string, n int, running *Run, err error) {
+func (s Store) claim(repo, worktree, want, recipe string, args []string, task bool) (name, dir string, n int, running *Run, err error) {
 	parent := s.place(repo, worktree)
 	if err := os.MkdirAll(parent, 0o755); err != nil {
 		return "", "", 0, nil, err
@@ -940,7 +947,7 @@ func (s Store) claim(repo, worktree, want, recipe string, task bool) (name, dir 
 				old = now
 			}
 		}
-		if lerr == nil && old.State == Running && recipe != "" && old.Recipe == recipe {
+		if lerr == nil && old.State == Running && recipe != "" && old.Recipe == recipe && SameArgs(old.Args, args) {
 			return "", "", 0, &old, nil
 		}
 		if lerr == nil && old.State != Running {

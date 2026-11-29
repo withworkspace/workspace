@@ -85,7 +85,7 @@ func (w *Workspace) aftersOf(a RunAsk, rc config.RunRecipe, above []string) ([]r
 			return nil, invalid("%s is run after %s, which is a service: a task is run after tasks, and what it needs up is a need", a.Recipe, name)
 		}
 		sub := a
-		sub.Recipe = name
+		sub.Recipe, sub.Args = name, nil // a's args are its own command's
 		theirs, err := w.aftersOf(sub, after, above)
 		if err != nil {
 			return nil, err
@@ -120,7 +120,7 @@ func (w *Workspace) cacheFor(a RunAsk, rc config.RunRecipe, afters []runs.After)
 			}
 		}
 	}
-	key, err := runs.Key(runs.KeyOf{Repo: a.Repo, Command: rc.Command, Dir: a.Dir, Inputs: rc.Inputs, Outputs: outputs, Env: env, After: afters})
+	key, err := runs.Key(runs.KeyOf{Repo: a.Repo, Command: runs.WithArgs(rc.Command, a.Args), Dir: a.Dir, Inputs: rc.Inputs, Outputs: outputs, Env: env, After: afters})
 	if err != nil {
 		return taskCache{why: fmt.Sprintf("%s isn't cached this time: %v.", a.Recipe, err)}
 	}
@@ -152,7 +152,7 @@ func (w *Workspace) reuse(a RunAsk, rc config.RunRecipe, c taskCache, afters []r
 	}
 	st := runs.Start{
 		Name: name, Type: runs.Task, Repo: a.Repo, Worktree: a.Worktree, Dir: a.Dir,
-		Command: rc.Command, Recipe: a.Recipe, Stop: rc.Stop, Owner: a.Owner, TTL: a.TTL, By: a.By,
+		Command: runs.WithArgs(rc.Command, a.Args), Args: a.Args, Recipe: a.Recipe, Stop: rc.Stop, Owner: a.Owner, TTL: a.TTL, By: a.By,
 		Reports: reportsOf(rc), Check: a.Check, Chain: a.Chain, Key: c.key, Outputs: c.outputs, After: afters,
 	}
 	st.Commit, st.Dirty = standsAt(a.Dir)

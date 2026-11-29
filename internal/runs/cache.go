@@ -306,7 +306,7 @@ func (s Store) Reuse(o Start, e Entry, now time.Time) (r Run, started bool, err 
 	if want == "" {
 		want = NameFor(o.Command)
 	}
-	name, dir, n, running, err := s.claim(o.Repo, o.Worktree, want, o.Recipe, true)
+	name, dir, n, running, err := s.claim(o.Repo, o.Worktree, want, o.Recipe, o.Args, true)
 	if err != nil {
 		return Run{}, false, err
 	}
@@ -342,7 +342,7 @@ func (s Store) Reuse(o Start, e Entry, now time.Time) (r Run, started bool, err 
 	at := now.UTC().Truncate(time.Second)
 	rec := Record{
 		Version: Version, Type: Task, Name: name, N: n, Repo: o.Repo, Worktree: o.Worktree, Dir: o.Dir,
-		Command: o.Command, Recipe: o.Recipe, Stop: o.Stop, Began: now, Owner: o.Owner,
+		Command: o.Command, Args: o.Args, Recipe: o.Recipe, Stop: o.Stop, Began: now, Owner: o.Owner,
 		Created: at, By: o.By, Commit: o.Commit, Dirty: o.Dirty, Reports: o.Reports,
 		Check: o.Check, Chain: o.Chain, Key: e.Key, Outputs: o.Outputs, After: o.After,
 		Reused: &Reused{From: e.From, Ran: e.Ran, Took: e.Took},

@@ -191,7 +191,10 @@ func (w *Workspace) RunChecks(slug, crewID string) (string, error) {
 // the result names it: all it printed, how long it took, the commit it
 // ran at and the reports it wrote, where the evidence is its last words. A
 // command that's `ws run <recipe>`, for a task the capsule's repo has a
-// recipe for, is that recipe's run, with its reports. hooks follow it as
+// recipe for, is that recipe's run, with its reports; `ws run <recipe> --
+// <args>` is its run with those args, which the evidence names. Only a run
+// with the check's own args is the check's: a pass of the recipe with
+// others (crew's narrowed run) is never taken for it. hooks follow it as
 // it runs.
 func (w *Workspace) runCheckTask(capsule, dir string, c mission.Check, env []string, of runs.CheckOf, timeout time.Duration, hooks checkHooks) mission.CheckResult {
 	res := mission.CheckResult{Check: c.Text, By: "ws"}
@@ -203,8 +206,8 @@ func (w *Workspace) runCheckTask(capsule, dir string, c mission.Check, env []str
 		// Its time outlasts the wait for it, so it's this that stops it.
 		Timeout: timeout + 5*time.Minute, By: "ws", Mission: of.Mission, Env: env, Check: &of, Wait: RunUpWait,
 	}
-	if recipe := mission.RecipeOf(c.Command); recipe != "" && w.recipes(repo, name)[recipe].IsTask() {
-		ask.Recipe, ask.Command, ask.Name = recipe, "", ""
+	if recipe, args, ok := mission.RecipeArgsOf(c.Command); ok && w.recipes(repo, name)[recipe].IsTask() {
+		ask.Recipe, ask.Args, ask.Command, ask.Name = recipe, args, "", ""
 	}
 	up, err := w.StartRun(ask)
 	if err != nil {
@@ -238,6 +241,9 @@ func (w *Workspace) runCheckTask(capsule, dir string, c mission.Check, env []str
 	case now.Status == 126 || now.Status == 127:
 		res.Result, res.Evidence = mission.CheckCantTell, fmt.Sprintf("could not run (exit %d): %s", now.Status, tail)
 		return res
+	case !runs.SameArgs(now.Args, ask.Args):
+		res.Result, res.Evidence = mission.CheckCantTell, fmt.Sprintf("%s was run %s, and the check asks for it %s", now.NRef(), argsSaid(now.Args), argsSaid(ask.Args))
+		return res
 	}
 	took := now.Took().Round(time.Second)
 	how := fmt.Sprintf("passed in %s", took)
@@ -252,11 +258,23 @@ func (w *Workspace) runCheckTask(capsule, dir string, c mission.Check, env []str
 	} else {
 		res.Result = mission.CheckUnmet
 	}
+	if len(ask.Args) > 0 {
+		how += ", " + argsSaid(ask.Args)
+	}
 	res.Evidence = how
 	if tail != "" {
 		res.Evidence += ":\n" + tail
 	}
 	return res
+}
+
+// argsSaid is the args a run was given, as evidence says them: "with
+// args -run TestFoo", or "with no args".
+func argsSaid(args []string) string {
+	if len(args) == 0 {
+		return "with no args"
+	}
+	return "with args " + runs.ArgsSaid(args)
 }
 
 // followRun calls line with the last line a run has printed, every

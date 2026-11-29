@@ -985,7 +985,19 @@ type TaskRecipe struct {
 	// and it's run only once they've all passed. What they write is said
 	// by their keys in its own, where it's cached.
 	After []string `toml:"after,omitempty"`
+	// Args says what's done with a run of it asked for with args (ws run
+	// test -- -run TestFoo), which its inputs can't see (-- --config
+	// other.json): ArgsFresh ("", the default) always runs it and keeps no
+	// pass; ArgsCached keys it, args and all, and keeps its pass, as one
+	// with none is. They're put after its command either way.
+	Args string `toml:"args,omitempty"`
 }
+
+// What a task's run asked for with args is (TaskRecipe.Args).
+const (
+	ArgsFresh  = "fresh"
+	ArgsCached = "cached"
+)
 
 // The sorts of run a recipe is, as RunRecipe.Type has them, and as the
 // tables of [run] are called.
@@ -1028,11 +1040,17 @@ type RunRecipe struct {
 	Outputs []string
 	Env     []string
 	After   []string
+	// Args is a task's TaskRecipe.Args.
+	Args string
 }
 
 // Cached is whether the recipe is a task that's cached: one that names
 // its inputs.
 func (r RunRecipe) Cached() bool { return r.IsTask() && len(r.Inputs) > 0 }
+
+// ArgsCached is whether a run of the recipe asked for with args is
+// cached, as one with none is: a cached task whose args = "cached".
+func (r RunRecipe) ArgsCached() bool { return r.Cached() && r.Args == ArgsCached }
 
 // IsTask is whether the recipe is a task.
 func (r RunRecipe) IsTask() bool { return r.Type == RunTask }
@@ -1073,7 +1091,7 @@ func (r Runs) Recipes() map[string]RunRecipe {
 	}
 	out := make(map[string]RunRecipe, len(r.Service)+len(r.Task))
 	for name, t := range r.Task {
-		out[name] = RunRecipe{Type: RunTask, Command: t.Command, DisplayName: t.DisplayName, Description: t.Description, Stop: t.Stop, Where: t.Where, Needs: t.Needs, Reports: t.Reports, Timeout: t.Timeout, Inputs: t.Inputs, Outputs: t.Outputs, Env: t.Env, After: t.After}
+		out[name] = RunRecipe{Type: RunTask, Command: t.Command, DisplayName: t.DisplayName, Description: t.Description, Stop: t.Stop, Where: t.Where, Needs: t.Needs, Reports: t.Reports, Timeout: t.Timeout, Inputs: t.Inputs, Outputs: t.Outputs, Env: t.Env, After: t.After, Args: t.Args}
 	}
 	for name, s := range r.Service {
 		out[name] = RunRecipe{Type: RunService, Command: s.Command, DisplayName: s.DisplayName, Description: s.Description, Stop: s.Stop, Where: s.Where, Needs: s.Needs, Ready: s.Ready, Page: s.Page, Kind: s.Kind, Render: s.Render}
@@ -1104,9 +1122,9 @@ func twiceSaid(file string, r Runs) []string {
 	return out
 }
 
-// valuesSaid is what r's services say that ws doesn't read, as
-// unknownKeys would say it, with why: a kind or a render that isn't one
-// of ws's, which is read as unsaid.
+// valuesSaid is what r's recipes say that ws doesn't read, as
+// unknownKeys would say it, with why: a service's kind or render, or a
+// task's args, that isn't one of ws's, which is read as unsaid.
 func valuesSaid(file string, r Runs) []string {
 	var out []string
 	for _, name := range slices.Sorted(maps.Keys(r.Service)) {
@@ -1116,6 +1134,11 @@ func valuesSaid(file string, r Runs) []string {
 		}
 		if s.Render != "" && s.Render != RenderInline && s.Render != RenderTab {
 			out = append(out, fmt.Sprintf("%s: run.service.%s.render = %q (must be %q or %q: read as %q)", file, name, s.Render, RenderInline, RenderTab, RenderInline))
+		}
+	}
+	for _, name := range slices.Sorted(maps.Keys(r.Task)) {
+		if a := r.Task[name].Args; a != "" && a != ArgsFresh && a != ArgsCached {
+			out = append(out, fmt.Sprintf("%s: run.task.%s.args = %q (must be %q or %q: read as %q)", file, name, a, ArgsFresh, ArgsCached, ArgsFresh))
 		}
 	}
 	return out
