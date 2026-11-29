@@ -66,7 +66,7 @@ export const words = {
   },
   notify: {
     label: "Desktop notifications",
-    about: "Notify when something needs you, or for what you choose below, while this tab is in the background. In front, notices show in the page. The tab icon lights up either way.",
+    about: "Notify when something needs you (crew asking, a step that's yours), or for what you choose below, while you're away from this page: another tab, or another app in front. On the page, notices show in it. The browser asks once whether to allow them. The tab icon lights up either way.",
   },
   daemon: {
     label: "Workspace",
@@ -121,7 +121,7 @@ export function sectionsOf(info?: SettingsInfo): Section[] {
   const groups = info?.groups ?? [];
   const section = (id: string, title: string, icon: IconName, about: string, heading?: string): Section => ({ id, title, icon, about, heading, blocks: [] });
   const appearance = section("appearance", "Appearance", "sun", "How the web UI looks.", "Interface");
-  const keyboard = section("keyboard", "Keyboard", "keyboard", "Send key and shortcut hints.");
+  const keyboard = section("keyboard", "Keyboard", "keyboard", "Send key, shortcut hints, and the keys for each shortcut.");
   const notifications = section("notifications", "Notifications", "bell", "Desktop notifications, and where updates are sent.");
   let feed: Block | undefined;
   const fromEach: Block[] = [];

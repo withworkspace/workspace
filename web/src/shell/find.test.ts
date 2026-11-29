@@ -180,7 +180,7 @@ describe("the window", () => {
     expect(b.sections.map((s) => s.group)).toEqual(["needs", "recent", "places"]);
     // What needs you isn't said again as recent, and what's gone isn't said.
     expect(titles(section(b, "recent")!.items)).toEqual(["demo/main.go"]);
-    expect(b.rows.length).toBe(1 + 1 + 12);
+    expect(b.rows.length).toBe(1 + 1 + 13);
   });
 
   it("groups what's found, a few of each, with the best of any kind first", () => {
@@ -431,6 +431,14 @@ describe("what plugins do", () => {
     expect(rank(all, "refresh").map((it) => it.id)).toContain("do:plugin:jira/sync");
     expect(build({ q: "new issue", scope: "do", local: all, found: [] }).rows[0]?.id).toBe("do:plugin:jira/new");
     expect(localItems(workspace).some((it) => it.id.startsWith("do:plugin:"))).toBe(false);
+  });
+
+  it("offers one that's for some kinds of what's open only on one", () => {
+    const onMission = { ...jira, actions: [{ id: "note", title: "Note on Jira", on: ["mission", "jira:issue"] }, { id: "any", title: "Anywhere" }] };
+    expect(pluginActionItems([onMission]).map((it) => it.id)).toEqual(["do:plugin:jira/any"]);
+    expect(pluginActionItems([onMission], "pr").map((it) => it.id)).toEqual(["do:plugin:jira/any"]);
+    expect(pluginActionItems([onMission], "mission").map((it) => it.id)).toEqual(["do:plugin:jira/note", "do:plugin:jira/any"]);
+    expect(pluginActionItems([onMission], "jira:issue").map((it) => it.id)).toEqual(["do:plugin:jira/note", "do:plugin:jira/any"]);
   });
 
   it("lists what can be done to a thing: its kind's actions, then ws's own", () => {

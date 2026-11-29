@@ -1,3 +1,4 @@
+import type { HereSaid } from "./shell/here";
 import type { Pinned, ThingAction } from "./refs/refs";
 import { useEffect, useRef, useState } from "react";
 import type { Place } from "./markdown/links";
@@ -7,6 +8,7 @@ import { pageSocket } from "./socket";
 // (scripts/wiretypes, `just wire`). The types below are the ones not yet
 // moved there: move one by making the Go say what this file does.
 import type {
+  OpsPutAwayItem,
   PullsUnsent,
   RunLog,
   HarnessTranscriptEntry as TranscriptEntry,
@@ -310,7 +312,7 @@ export function useVisible(): boolean {
 
 // A topic of the server's events: what a page follows to know when what it
 // shows has changed (internal/web/events.go).
-export type Topic = "workspace" | "reviews" | "team" | "plugins" | "github" | "runs" | "automations" | `mission:${string}` | `conversation:${string}` | `pr:${string}`;
+export type Topic = "workspace" | "reviews" | "team" | "plugins" | "github" | "runs" | "automations" | "lessons" | `mission:${string}` | `conversation:${string}` | `pr:${string}`;
 
 // EventHandlers are what a page does as it follows a topic: when the
 // stream's open (hello: fetch what it shows, so nothing's missed), on each
@@ -399,13 +401,16 @@ export interface ActionAnswer {
   ask?: ActionAsk;
   say?: string;
   open?: string;
+  // beside: what it opens goes beside the page, not in its place.
+  where?: string;
 }
 
 // runPluginAction runs a plugin's action: one of its own, or, with a
 // thing's kind and name, one done to that thing. answers are what's been
 // answered to what it asked so far, in order: it's run again with each
-// answer until it asks nothing more.
-export const runPluginAction = (plugin: string, id: string, on: { kind?: string; ref?: string; answers: string[] }) =>
+// answer until it asks nothing more. here is what was open when it was
+// asked for (shell/here.ts, hereSaid), told to one of the plugin's own.
+export const runPluginAction = (plugin: string, id: string, on: { kind?: string; ref?: string; answers: string[]; here?: HereSaid }) =>
   send<ActionAnswer>("POST", `/api/plugins/${encodeURIComponent(plugin)}/actions/${encodeURIComponent(id)}`, on);
 
 // startMissionAbout starts a mission about something ws names (a plugin's
@@ -877,7 +882,13 @@ export type ActVerb =
   | "bundle-looked"
   | "merge"
   | "merge-ready"
-  | "merge-off";
+  | "merge-off"
+  | "put-away-retry"
+  | "put-away-drop";
+
+// PutAwayItem is something archiving a mission left to do behind: a
+// capsule to burn, waiting, being burned, or failed with why.
+export type PutAwayItem = OpsPutAwayItem;
 
 // MissionTask is something a mission waits on you for: a question, or a
 // step of its route that's yours (to review, answer, land, or go on from).
@@ -909,6 +920,7 @@ export interface ActOpts {
   check?: string; // for bundle-looked: the check, by its key in the bundle's list
   looked?: boolean;
   pr?: string; // for merge, merge-ready and merge-off: the mission's pull request (repo#N)
+  item?: number; // for put-away-retry and put-away-drop: what archiving left to do (puttingAway)
 }
 
 // act does it, and says what happened.
@@ -2016,6 +2028,7 @@ export interface PRDetail {
   // rebased, each file's change against what you reviewed ("changes").
   since?: "commits" | "changes";
   docked?: { capsule: string; branch: string; by: "ws" | "you"; at: string };
+  docking?: { at: string; error?: string }; // being checked out here, or why it couldn't be
   talks: Talk[];
   noAsk?: string; // why an agent can't be asked about it
   // What was said from here that GitHub didn't take, to send again or let
@@ -2169,3 +2182,18 @@ async function base64Of(blob: Blob): Promise<string> {
   });
   return url.slice(url.indexOf(",") + 1);
 }
+
+// What crew keep running into where they work, read from their handoffs
+// (internal/lessons): the Lessons page's. Mirrors internal/web/lessons.go.
+import type { LessonMissionMade, LessonsInfo, LessonsLesson, LessonsSighting } from "./wire.gen";
+export type { LessonsInfo };
+export type Lesson = LessonsLesson;
+export type LessonSighting = LessonsSighting;
+export type LessonStateName = "open" | "fixed" | "dismissed";
+export const getLessons = () => getJSON<LessonsInfo>("/api/lessons");
+// setLessonState marks one fixed (crew running into it again open it
+// again), dismissed (never raised again), or open again.
+export const setLessonState = (id: number, state: LessonStateName) => send<{ state: string }>("POST", `/api/lessons/${id}/state`, { state });
+// makeLessonMission makes a mission of one, waiting to be briefed (one it
+// has already, it answers with).
+export const makeLessonMission = (id: number) => send<LessonMissionMade>("POST", `/api/lessons/${id}/mission`);

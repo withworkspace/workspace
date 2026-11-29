@@ -67,6 +67,11 @@ export interface ActRequest {
      * as repo#N.
      */
     pr?: string;
+    /**
+     * Item is what archiving left to do that put-away-retry and
+     * put-away-drop are about (MissionDetail.PuttingAway).
+     */
+    item?: number;
 }
 
 // From web/api.go
@@ -2618,6 +2623,76 @@ export interface Landing {
     landed?: Landed;
 }
 
+// From web/lessons.go
+/**
+ * LessonMissionMade is what POST /api/lessons/{id}/mission answers: the
+ * mission made of it (or made before), waiting to be briefed.
+ */
+export interface LessonMissionMade {
+    mission: string;
+}
+
+// From web/lessons.go
+/**
+ * LessonState is what POST /api/lessons/{id}/state takes: open, fixed or
+ * dismissed.
+ */
+export interface LessonState {
+    state: string;
+}
+
+// From web/lessons.go
+/**
+ * LessonsInfo is what GET /api/lessons serves: every lesson,
+ * recommendations first, and how reading handoffs for them stands.
+ */
+export interface LessonsInfo extends OpsLessonsInfo {
+}
+
+// From lessons/lessons.go
+/**
+ * Lesson is one thing crew keep running into.
+ */
+export interface LessonsLesson {
+    id: number;
+    title: string;
+    fix: string;
+    change: string;
+    why: string;
+    repo?: string;
+    state: string;
+    stateAt: string;
+    /**
+     * Again is when crew ran into it after it was marked fixed.
+     */
+    again?: string;
+    mission?: string;
+    created: string;
+    /**
+     * Seen is each crew that ran into it, the latest first.
+     */
+    seen: LessonsSighting[];
+    /**
+     * Crew and Missions are how many ran into it, LastSeen when one last
+     * did: worked out from Seen.
+     */
+    crew: number;
+    missions: number;
+    lastSeen: string;
+}
+
+// From lessons/lessons.go
+/**
+ * Sighting is a crew that ran into a lesson, and what it said of it.
+ */
+export interface LessonsSighting {
+    mission: string;
+    crew: string;
+    repo?: string;
+    said: string;
+    at: string;
+}
+
 // From web/api.go
 /**
  * Look is one thing a step of yours looks at: a verification bundle (b3),
@@ -2852,6 +2927,12 @@ export interface MissionDetail {
     tasks?: Task[]; // what it waits on you for, oldest first
     dispatch?: Proposal; // crew waiting for you to launch
     conclude?: Conclusion; // how it ends, suggested
+    /**
+     * PuttingAway is what archiving it left to do behind (burning its
+     * capsules): waiting, being done, or failed, with why, to try again
+     * or let go of (verbs put-away-retry, put-away-drop, with Item).
+     */
+    puttingAway?: OpsPutAwayItem[];
     /**
      * Ending is how it ended, once you said; EndedCapsules are capsules
      * that ended alone, before it.
@@ -3261,6 +3342,26 @@ export interface OpsAutomationRun {
  */
 export type OpsDocChange = "added" | "changed" | "removed";
 
+// From ops/lessons.go
+/**
+ * LessonsInfo is the lessons as the Lessons page shows them, and how
+ * reading handoffs for them stands.
+ */
+export interface OpsLessonsInfo {
+    lessons: LessonsLesson[];
+    /**
+     * On is whether handoffs are read ([lessons] enabled).
+     */
+    on: boolean;
+    /**
+     * Read is how many handoffs have been read, Failed how many of them
+     * couldn't be, and Waiting how many are still to read.
+     */
+    read: number;
+    failed: number;
+    waiting: number;
+}
+
 // From ops/reviewpasses.go
 /**
  * PassMark is how a pass stands over a pull request, in brief: for the
@@ -3274,6 +3375,18 @@ export interface OpsPassMark {
      * Moved: the pull request's been pushed to since it ran.
      */
     moved?: boolean;
+}
+
+// From ops/putaway.go
+/**
+ * PutAwayItem is something archiving a mission left to do, as its page
+ * shows it: waiting, being done, or failed (with why).
+ */
+export interface OpsPutAwayItem {
+    id: number;
+    doing: string;
+    state: string;
+    error?: string;
 }
 
 // From ops/files.go
@@ -3804,24 +3917,27 @@ export interface Plugin {
  * PluginActRequest is POST /api/plugins/{name}/actions/{id}: an action
  * chosen in Find. Kind and Ref are for one of a kind's, on one of its
  * things; neither is for one of the plugin's own. Answers are what's been
- * answered so far to what the action asked.
+ * answered so far to what the action asked. Here is what was open when it
+ * was asked for (a key pressed on a mission's page), if anything was.
  */
 export interface PluginActRequest {
     kind?: string;
     ref?: string;
     answers: string[];
+    here?: ProtocolHere;
 }
 
 // From web/plugins.go
 /**
  * PluginActed is what came of an action: Ask, when it wants something
  * answered first and has done nothing yet; else a line to say, and where
- * in ws to go.
+ * in ws to go: as the page, or beside it (Where).
  */
 export interface PluginActed {
     ask?: ProtocolAsk;
     say?: string;
     open?: string;
+    where?: string;
 }
 
 // From web/plugins.go
@@ -4027,6 +4143,28 @@ export interface ProtocolAction {
      */
     icon?: string;
     hint?: string;
+    /**
+     * Keys are the keys the plugin suggests for its own action, as ws names
+     * a key press ("n", "mod+shift+i"; one then another with a space).
+     * They're a suggestion, never bound by ws: the person sees them in
+     * Settings › Keyboard, with what they'd clash with, and takes them or
+     * gives the action keys of their own. Two plugins may suggest the same.
+     */
+    keys?: string[];
+    /**
+     * Opens is a path in the plugin's app the action goes to, with nothing
+     * to run: ws goes there at once, without asking the plugin. Where says
+     * where it's opened.
+     */
+    opens?: string;
+    where?: string;
+    /**
+     * On is the kinds of what's open that the action is for (mission, pr,
+     * conversation, document, artifact, file, repo, or a plugin's kind of
+     * thing, jira:issue): offered, and done by its keys, only there. None is
+     * everywhere.
+     */
+    on?: string[];
 }
 
 // From protocol/protocol.gen.go
@@ -4079,6 +4217,19 @@ export interface ProtocolField {
      * LinkMentions.
      */
     link?: string;
+}
+
+// From protocol/protocol.gen.go
+/**
+ * Here is what was open when an action was asked for: its ref (a mission's
+ * slug, a Jira issue's RAM-12), its kind (as Action.On names kinds), what
+ * it's called, and the words picked out in it, if any.
+ */
+export interface ProtocolHere {
+    ref: string;
+    kind: string;
+    title?: string;
+    selection?: string;
 }
 
 // From protocol/protocol.gen.go
@@ -4159,9 +4310,11 @@ export interface PullsDetail {
     reviewed?: PullsReviewed;
     since?: string;
     /**
-     * Docked is the capsule it's checked out in here.
+     * Docked is the capsule it's checked out in here; Docking, it being
+     * checked out behind your asking, or why it couldn't be.
      */
     docked?: PullsDocked;
+    docking?: PullsDocking;
 }
 
 // From pulls/store.go
@@ -4175,6 +4328,17 @@ export interface PullsDocked {
     branch: string;
     by: string;
     at: string;
+}
+
+// From pulls/service.go
+/**
+ * Docking is a PR being checked out here behind your asking (a fetch, a
+ * worktree and the repo's setup hook, which can take minutes), or, with
+ * Error, why it couldn't be. Kept while this process runs.
+ */
+export interface PullsDocking {
+    at: string;
+    error?: string;
 }
 
 // From pulls/list.go
