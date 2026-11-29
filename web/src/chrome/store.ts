@@ -283,6 +283,13 @@ const drawable = (t: string, gives: Record<string, PageGives>) => {
   return !!at && (at.kind !== "ask" || !!gives[t]?.start);
 };
 
+// begun is whether a tab is something more than a conversation about to
+// begin, with nothing said in it yet.
+const begun = (t: string) => {
+  const kind = paneAt(t)?.kind;
+  return kind !== "new" && kind !== "ask";
+};
+
 // What's beside the page that's open, as it's drawn.
 export interface BesideNow {
   // The tabs about this page's thing, then those that are there anywhere:
@@ -292,9 +299,14 @@ export interface BesideNow {
   all: string[];
   // The one in front.
   front?: string;
+  // How many of them have begun: what its toggle is marked for while
+  // it's closed. A conversation nothing's been said in yet (C, or an ask)
+  // isn't something to come back to.
+  waiting: number;
   // Beside is drawn: it's open, with something in it here; or docked,
   // where it stays as you go from page to page, with nothing in it here or
-  // not, so the page's width never changes under you. Only you close it.
+  // not, so the page's width never changes under you; or opened from its
+  // toggle with nothing in it (bare). Only you close it.
   shown: boolean;
   // Over the page, not next to it: where you've floated it, or where the
   // window hasn't room for it docked.
@@ -322,7 +334,8 @@ export function besideNow(chrome: ChromeState, here: string | undefined, gives: 
     anywhere,
     all,
     front,
-    shown: chrome.beside.open && (all.length > 0 || docked),
+    waiting: all.filter(begun).length,
+    shown: chrome.beside.open && (all.length > 0 || docked || !!chrome.beside.bare),
     over: !docked,
     docked,
     width: chrome.beside.width,
