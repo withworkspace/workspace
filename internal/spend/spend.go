@@ -139,27 +139,21 @@ func Keep(root, source string, f For, harnessName string, at time.Time, usage []
 
 // Topic is what a change to what's spent says changed: its own, as a
 // crew's session is read every few minutes and pages showing a mission
-// shouldn't look again for it. MissionTopic(slug) and TalkTopic(id) are
-// the same for what was spent on one mission, or in one conversation:
-// what a page showing it follows.
+// shouldn't look again for it. MissionTopic(slug) is the same for what
+// was spent on one mission: what a page showing it follows. (A
+// conversation's turn is kept as it ends, so a page showing it is told by
+// the conversation's own change.)
 const Topic = "spend"
 
 // MissionTopic is the topic a change to what's spent on mission slug says
-// changed ("" the workspace's own).
-func MissionTopic(slug string) string { return "spend:m/" + slug }
-
-// TalkTopic is the topic a change to what a conversation spent says
 // changed.
-func TalkTopic(id string) string { return "spend:c/" + id }
+func MissionTopic(slug string) string { return "spend:" + slug }
 
 // changed says what spending for f changed.
 func changed(tx *store.Tx, f For) {
 	tx.Changed(Topic)
 	if f.Mission != "" {
 		tx.Changed(MissionTopic(f.Mission))
-	}
-	if f.Kind == Talk && f.Subject != "" {
-		tx.Changed(TalkTopic(f.Subject))
 	}
 }
 
@@ -351,4 +345,32 @@ func Tokens(root, kind, subject string, since time.Time) (int64, error) {
 			kind, subject, since.UTC().Format("2006-01-02")).Scan(&n)
 	})
 	return n, err
+}
+
+// Spent is a harness and model something's been spent on.
+type Spent struct{ Harness, Model string }
+
+// Models are the harnesses and models anything's been spent on.
+func Models(root string) ([]Spent, error) {
+	db, err := store.Open(root)
+	if err != nil {
+		return nil, err
+	}
+	var out []Spent
+	err = db.Read(context.Background(), func(tx *store.Tx) error {
+		rows, err := tx.Query(`SELECT DISTINCT harness, model FROM spend ORDER BY 1, 2`)
+		if err != nil {
+			return err
+		}
+		defer rows.Close()
+		for rows.Next() {
+			var s Spent
+			if err := rows.Scan(&s.Harness, &s.Model); err != nil {
+				return err
+			}
+			out = append(out, s)
+		}
+		return rows.Err()
+	})
+	return out, err
 }

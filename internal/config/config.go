@@ -59,6 +59,9 @@ type Config struct {
 	Web    WebConfig            `toml:"web"`
 	UI     UIConfig             `toml:"ui"`
 	Team   TeamConfig           `toml:"team"`
+	// Prices are what tokens cost, over ws's own list prices: by model,
+	// by harness/model, or harness/* for everything on a harness.
+	Prices map[string]Price `toml:"prices"`
 	// Plugins are the plugins the team uses, by name ([plugins]): where
 	// each comes from. ws doctor says which aren't installed here.
 	Plugins map[string]PluginSource `toml:"plugins"`
@@ -105,6 +108,7 @@ type LocalConfig struct {
 	Web          WebConfig              `toml:"web,omitempty"`
 	UI           UIConfig               `toml:"ui,omitempty"`
 	Team         TeamConfig             `toml:"team,omitempty"`
+	Prices       map[string]Price       `toml:"prices,omitempty"`
 	Reviews      ReviewsConfig          `toml:"reviews,omitempty"`
 	GitHub       GitHubConfig           `toml:"github,omitempty"`
 	// Router is the local names (internal/router): yours alone, as it
@@ -1499,6 +1503,30 @@ func Merge(base, local *Config) *Config {
 	return merged
 }
 
+// Price is what a million tokens of each kind cost, in US dollars: those
+// sent that weren't cached, written, written to the cache, and read back
+// from it. A price for a subscription's agents can be what they come to
+// of it, or nothing.
+type Price struct {
+	Input      float64 `toml:"input" json:"input"`
+	Output     float64 `toml:"output" json:"output"`
+	CacheWrite float64 `toml:"cache_write" json:"cacheWrite"`
+	CacheRead  float64 `toml:"cache_read" json:"cacheRead"`
+}
+
+// mergePrices is the team's prices with yours laid over them, by key.
+func mergePrices(team, yours map[string]Price) map[string]Price {
+	if len(yours) == 0 {
+		return team
+	}
+	out := maps.Clone(team)
+	if out == nil {
+		out = map[string]Price{}
+	}
+	maps.Copy(out, yours)
+	return out
+}
+
 func Load(startDir string) (*Config, string, error) {
 	root, err := Discover(startDir)
 	if err != nil {
@@ -1538,6 +1566,7 @@ func Load(startDir string) (*Config, string, error) {
 			cfg.Git = local.Git
 		}
 		cfg.Crew.merge(local.Crew)
+		cfg.Prices = mergePrices(cfg.Prices, local.Prices)
 		if local.Agents.Guide != "" {
 			cfg.Agents.Guide = local.Agents.Guide
 		}

@@ -43,6 +43,7 @@ type App interface {
 	Automating
 	Lessoning
 	Picturing
+	Spending
 }
 
 // Running is runs (internal/runs): on a mission's page, a capsule's

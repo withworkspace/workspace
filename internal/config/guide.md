@@ -340,6 +340,15 @@ A pass in ws.local.toml is added to the team's, and replaces one of the same nam
 - `team.watch.<name>.title`: what a change to these paths is marked with.
 - `team.watch.<name>.paths`: the paths, as globs, with `repo:` before one for one repo's.
 
+### [prices.\<name>] (ws.toml, ws.local.toml)
+
+What agents' tokens cost, over ws's own list prices, in US dollars a million tokens. A name is a model (`"claude-opus-5-5"`), a harness's model (`"cursor-acp/claude-opus-5-5"`), or everything on a harness (`"cursor-acp/*"`); the closest one says. Yours lay over the team's, key by key. A subscription can be priced at what it comes to, or at nothing.
+
+- `prices.<name>.input`: tokens sent that weren't cached.
+- `prices.<name>.output`: tokens written, thinking among them.
+- `prices.<name>.cache_write`: tokens written to the cache.
+- `prices.<name>.cache_read`: tokens read back from it.
+
 ### [plugins] and [plugin] (ws.toml; plugin in ws.local.toml too)
 
 - `plugins.<name>.source`: where a plugin the team uses comes from.
