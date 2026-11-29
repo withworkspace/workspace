@@ -312,7 +312,7 @@ export function useVisible(): boolean {
 
 // A topic of the server's events: what a page follows to know when what it
 // shows has changed (internal/web/events.go).
-export type Topic = "workspace" | "reviews" | "team" | "plugins" | "github" | "runs" | "automations" | "lessons" | `mission:${string}` | `conversation:${string}` | `pr:${string}`;
+export type Topic = "workspace" | "reviews" | "team" | "plugins" | "github" | "runs" | "automations" | "lessons" | `mission:${string}` | `conversation:${string}` | `pr:${string}` | `spend:${string}`;
 
 // EventHandlers are what a page does as it follows a topic: when the
 // stream's open (hello: fetch what it shows, so nothing's missed), on each
@@ -2197,3 +2197,14 @@ export const setLessonState = (id: number, state: LessonStateName) => send<{ sta
 // makeLessonMission makes a mission of one, waiting to be briefed (one it
 // has already, it answers with).
 export const makeLessonMission = (id: number) => send<LessonMissionMade>("POST", `/api/lessons/${id}/mission`);
+
+// What agents have spent (GET /api/spend), priced as it's read: a
+// mission's, followed on spend:<slug>; a conversation's (its mission's
+// slug, "" for the workspace's own, and its id); or the workspace's, by
+// day.
+import type { OpsSpendLine, SpendInfo } from "./wire.gen";
+export type { SpendInfo };
+export type SpendLine = OpsSpendLine;
+export type SpendOf = { mission: string; conversation?: string };
+export const getSpend = (of: SpendOf) =>
+  getJSON<SpendInfo>(`/api/spend?mission=${encodeURIComponent(of.mission)}${of.conversation ? `&conversation=${encodeURIComponent(of.conversation)}` : ""}`);

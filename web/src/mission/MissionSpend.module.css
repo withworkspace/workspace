@@ -1,0 +1,29 @@
+/* What a mission's cost, opened from its details (MissionSpend.tsx): the
+   figure at the top, a row for each crew and the rest, and what isn't in
+   it under them. */
+
+.card {
+  display: grid;
+  gap: 12px;
+  padding: 12px 14px;
+  min-width: 320px;
+}
+
+.head {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 12px;
+  font-weight: 600;
+}
+
+.notes {
+  margin: 0;
+  padding: 10px 0 0;
+  border-top: 1px solid var(--line);
+  list-style: none;
+  display: grid;
+  gap: 4px;
+  color: var(--dim);
+  font-size: var(--text-sm);
+}

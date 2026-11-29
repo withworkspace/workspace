@@ -28,6 +28,9 @@ import { MissionBar, type MissionTab } from "../Frame/MissionBar";
 import { MissionTimeline } from "../MissionTimeline";
 import { useTimeline } from "../timeline";
 import { useMissionDetail } from "../useMissionDetail";
+import { crewSpend, rowWords, tokensSaid } from "../../spend/spend";
+import { SpendFigure } from "../../spend/SpendFigure";
+import { useMissionSpend } from "../../spend/store";
 
 const CrewTerminal = lazy(() => import("./CrewTerminal"));
 
@@ -45,6 +48,7 @@ export function CrewPage() {
   // aren't in the workspace's list: it says them too.
   const { value: d } = useMissionDetail(slug);
   const c = listed ?? d?.crew.find((c) => c.id === id);
+  const spent = crewSpend(useMissionSpend(slug), id);
   const strip = useTimeline(d);
   const navigate = useNavigate();
   const toTab = (t: MissionTab) => navigate(t === "summary" ? `/missions/${slug}` : `/missions/${slug}?tab=${t}`);
@@ -124,6 +128,7 @@ export function CrewPage() {
         acp={structured}
         capsule={c?.capsule}
         termTitle={title}
+        spent={spent && <SpendFigure dim words={rowWords(spent)} estimated={spent.estimated} title={`What ${id} has cost: ${tokensSaid(spent.tokens)}`} />}
         view={
           !structured && (
             <Segmented size="small" value={shown} onChange={setView} aria-label="Crew">

@@ -32,6 +32,9 @@ import { ProposalCard } from "./ProposalCard";
 import { afterSettling, settled } from "./proposals";
 import { SideOf } from "./SideOf";
 import { TalkAbout } from "./TalkAbout";
+import { figureOf, figureWords, tokensSaid } from "../spend/spend";
+import { SpendFigure } from "../spend/SpendFigure";
+import { useTalkSpend } from "../spend/store";
 import { TalkAnchor } from "./TalkAnchor";
 import { TalkBar } from "./TalkBar";
 import { TalkLayout } from "./TalkLayout";
@@ -265,6 +268,9 @@ export function TalkPage() {
     card.classList.add("flash");
   };
 
+  // What it's cost, read again as it moves on: a turn's is kept as it ends.
+  const spent = figureOf(useTalkSpend(slug, d?.id ?? "", `${d?.turns.length ?? 0}:${d?.answering ? 1 : 0}`));
+  const spentFigure = !spent.nothing && <SpendFigure dim words={figureWords(spent)} estimated={spent.estimated} title={`What it's cost so far: ${tokensSaid(spent.tokens)}`} />;
   const st = d ? talkStatus({ status: d.status, answering: d.answering, waiting: listed?.waiting }) : undefined;
   // The reply whose start the page won't scroll past: the run's words so
   // far, or the latest turn's, when that isn't yours.
@@ -380,6 +386,7 @@ export function TalkPage() {
             aria-label="Reply"
             placeholder={d?.answering ? "Say more: sends when the agent is done" : d?.status === "resolved" ? "Reply to reopen…" : "Reply…"}
           >
+            {spentFigure}
             {d && <TalkModelSwitch slug={slug} id={id} chosen={d.model?.model} />}
             <Button variant="primary" disabled={!text.trim() || sending} onClick={send} keys={sendKeys(sendKey)}>
               {sending ? "Sending…" : "Send"}
