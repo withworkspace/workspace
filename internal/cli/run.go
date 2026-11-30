@@ -38,6 +38,7 @@ func newRunCmd() *cobra.Command {
 	var withs []string
 	var task, fresh bool
 	var timeout time.Duration
+	var asURL, asJSON bool
 	cmd := &cobra.Command{
 		Use:   "run [flags] [<recipe> [-- <args>] | -- <command>]",
 		Short: "Run a dev server on a free port, ended for you when its owner goes, or a task (tests, lint) kept for what it came to",
@@ -97,6 +98,11 @@ what meets a need in place of the nearest.
 It waits until the run is up (something listens on the port, or its
 recipe's ready path answers), then prints the link and when the run will
 be ended. Its output is kept: ws run logs.
+
+For a script, --url prints only the link, and --json the run as ws run ls
+--json says it; what else there is to say goes to stderr:
+
+  API=$(ws run --url api)
 
 A command (not a recipe) is only a service once it stays running: one
 that ends by itself before it's up was a one-off, so ws run prints what
@@ -217,6 +223,17 @@ isn't the daemon's child, so restarting ws leaves it running.`,
 			if err := wordsAfterRecipe(recipes, args, atDash); err != nil {
 				return err
 			}
+			if asURL && asJSON {
+				return errors.New("--url and --json both say how it's printed: say one")
+			}
+			// printedAs is the flag that asks for only the run on stdout.
+			printedAs := ""
+			switch {
+			case asURL:
+				printedAs = "--url"
+			case asJSON:
+				printedAs = "--json"
+			}
 			if _, ok := recipes[args[0]]; !ok && atDash == 1 {
 				return fmt.Errorf("%s is no recipe in %s (ws run lists them): args after -- are a recipe's, and a command goes after -- alone (ws run -- %s)", args[0], recipeFileOf(here), commandOf(args))
 			}
@@ -234,6 +251,9 @@ isn't the daemon's child, so restarting ws leaves it running.`,
 				if task {
 					return fmt.Errorf("--task is for a command: %s is a recipe, which is a %s by where it's written (%s)", args[0], recipe.Type, recipe.Table(args[0]))
 				}
+				if printedAs != "" && recipe.IsTask() {
+					return fmt.Errorf("%s is a service's: %s is a task, which has no address (ws run show --json %s says what it came to)", printedAs, args[0], args[0])
+				}
 				ask = ops.RunAsk{Recipe: args[0], Args: args[1:], Fresh: fresh}
 				if len(ask.Args) == 0 {
 					ask.Args = nil
@@ -248,6 +268,9 @@ isn't the daemon's child, so restarting ws leaves it running.`,
 					}
 					forHere = runHere{repo: here.repo, worktree: workspace.SiloDir, dir: silo}
 				}
+			}
+			if printedAs != "" && task {
+				return fmt.Errorf("%s is a service's: a task has no address (ws run show --json says what it came to)", printedAs)
 			}
 			with, err := withOf(withs)
 			if err != nil {
@@ -304,7 +327,7 @@ isn't the daemon's child, so restarting ws leaves it running.`,
 			}
 			if oneOff(err) {
 				cmd.SilenceErrors = true
-				return commandEnded(ended.Run)
+				return commandEnded(ended.Run, printedAs)
 			}
 			if errors.As(err, &ended) {
 				if tail := ended.Run.Tail(20); tail != "" {
@@ -354,7 +377,7 @@ isn't the daemon's child, so restarting ws leaves it running.`,
 				ready, err := store.Wait(run, wait)
 				if oneOff(err) {
 					cmd.SilenceErrors = true
-					return commandEnded(ended.Run)
+					return commandEnded(ended.Run, printedAs)
 				}
 				if errors.As(err, &ended) {
 					if tail := ended.Run.Tail(20); tail != "" {
@@ -369,6 +392,24 @@ isn't the daemon's child, so restarting ws leaves it running.`,
 					fmt.Fprintf(os.Stderr, "%s is running, but wasn't up on %d in %s: ws run logs %s says what it's doing.\n\n", run.Ref(), run.Port, wait, run.Ref())
 				}
 			}
+			// As List has it: with who needs it, which says when it ends.
+			if now, err := store.Find(run.Ref(), run.Repo, run.Worktree); err == nil {
+				run = now
+			}
+			if printedAs != "" {
+				// Only the run on stdout, for what reads it: the rest is said
+				// on stderr.
+				if watchErr != nil {
+					fmt.Fprintf(os.Stderr, "%v\n", watchErr)
+				}
+				if asURL {
+					fmt.Fprintln(os.Stdout, router.RunAddress(w.WS().Root, run))
+					return nil
+				}
+				enc := json.NewEncoder(os.Stdout)
+				enc.SetIndent("", "  ")
+				return enc.Encode(runJSONOf(w.WS().Root, run, time.Now()))
+			}
 			out := os.Stdout
 			link := router.RunAddress(w.WS().Root, run)
 			fmt.Fprintf(out, "name   %s\nlink   %s\n", run.Ref(), link)
@@ -378,10 +419,6 @@ isn't the daemon's child, so restarting ws leaves it running.`,
 			fmt.Fprintf(out, "port   %d\nlog    %s\n", run.Port, run.LogPath())
 			for _, n := range up.Needs {
 				fmt.Fprintf(out, "needs  %s\n", needSaid(n.Need, link, link != run.Link()))
-			}
-			// As List has it: with who needs it, which says when it ends.
-			if now, err := store.Find(run.Ref(), run.Repo, run.Worktree); err == nil {
-				run = now
 			}
 			fmt.Fprintf(out, "\nIt ends %s. ws run stop %s ends it now.\n", runs.Ends(run, time.Now()), run.Ref())
 			if watchErr != nil {
@@ -399,6 +436,8 @@ isn't the daemon's child, so restarting ws leaves it running.`,
 	cmd.Flags().DurationVar(&timeout, "timeout", runs.TaskTimeout, "for a task: how long it may take before it's stopped (10m, 1h30m), over its recipe's timeout")
 	cmd.Flags().BoolVar(&task, "task", false, "the command ends by itself (tests, lint, a build): no port, and what it came to is kept")
 	cmd.Flags().BoolVar(&fresh, "fresh", false, "run a cached task even where a pass with the same inputs is kept, and keep this one in its place")
+	cmd.Flags().BoolVar(&asURL, "url", false, "print only its link, once it's up, for a script (API=$(ws run --url api)); the rest goes to stderr")
+	cmd.Flags().BoolVar(&asJSON, "json", false, "print only the run, as JSON (as ws run ls --json says one), once it's up; the rest goes to stderr")
 	cmd.Flags().StringArrayVar(&withs, "with", nil, "what meets one of the recipe's needs, in place of the nearest: <need>=<capsule>, ground, silo, or an address (https://…)")
 	cmd.AddCommand(newRunLsCmd(), newRunShowCmd(), newRunStopCmd(), newRunLogsCmd(), newRunKeepCmd(), newRunPointCmd(), newRunCacheCmd())
 	return cmd
@@ -474,12 +513,23 @@ func followTask(store runs.Store, run runs.Run, limit time.Duration) error {
 
 // commandEnded is what a command's run came to when it ended by itself
 // before it was up: all it printed, then a line saying how it ended. It
-// exits as the command did, so 0 is done.
-func commandEnded(r runs.Run) error {
+// exits as the command did, so 0 is done. Asked for its address (--url,
+// --json: printedAs), it was meant to stay running, and has none to give:
+// what it printed goes to stderr, and it fails, so stdout is never mistaken
+// for an address.
+func commandEnded(r runs.Run, printedAs string) error {
 	text, _ := r.TailSized(math.MaxInt)
-	_, _ = io.WriteString(os.Stdout, text)
+	out := os.Stdout
+	if printedAs != "" {
+		out = os.Stderr
+	}
+	_, _ = io.WriteString(out, text)
 	if text != "" && !strings.HasSuffix(text, "\n") {
-		fmt.Fprintln(os.Stdout)
+		fmt.Fprintln(out)
+	}
+	if printedAs != "" {
+		fmt.Fprintf(os.Stderr, "%s exited (%d)%s before listening on %d, so there's no address for %s: ws run logs %s has all it printed.\n", r.Ref(), r.Status, tookSaid(r), r.Port, printedAs, r.Ref())
+		return &ExitCodeError{Code: max(r.Status, 1)}
 	}
 	if r.Status == 0 {
 		fmt.Fprintf(os.Stderr, "%s done%s (exit 0): nothing was left running.\n", r.Ref(), tookSaid(r))
