@@ -39,7 +39,7 @@ func (a Accepted) String() string {
 // kept as a decision too: the crew after are told those.
 func (w *Workspace) AcceptStage(slug string, by Actor, why string) (Accepted, error) {
 	why = strings.TrimSpace(why)
-	if _, st, _, _, _, ok := w.machineStep(slug); ok && (by.Kind == You || by.Kind == Orchestrator) {
+	if _, st, _, _, _, ok := w.machineStep(slug); ok && !st.Held() && (by.Kind == You || by.Kind == Orchestrator) {
 		// A step whose kind is a machine: accepting it is its kind's to
 		// act on (a Wait keeps what you said of it, and settles what the
 		// orchestrator asked at it meanwhile).
@@ -257,8 +257,9 @@ func (w *Workspace) reachStep(m *mission.Mission, acc, next mission.StageState) 
 	}
 	if next.Held() {
 		// It applies only if, or runs in each of several repos: whoever
-		// makes the call starts it (steprun.go).
-		return w.holdStep(m, done, next)
+		// makes the call starts it (steprun.go). Held is its phase until
+		// then (mission's heldKind).
+		return w.enterStep(m, done, next)
 	}
 	switch next.Step.Type {
 	case mission.StepReview, mission.StepDecide, mission.StepLand:
@@ -547,7 +548,7 @@ func (w *Workspace) AnswerTask(slug string, n int, by Actor, text string) (Answe
 	if t.Step > 0 && t.Verb == mission.TaskApprove {
 		// The planner's step, asked of you when the planner couldn't be:
 		// its kind's to say (mission's planKind).
-		if _, st, _, _, _, ok := w.machineStep(m.Slug); ok && st.N == t.Step && st.Step.Type == mission.StepPlan {
+		if _, st, _, _, _, ok := w.machineStep(m.Slug); ok && !st.Held() && st.N == t.Step && st.Step.Type == mission.StepPlan {
 			adv, err := w.advance(m.Slug, st.N, mission.StepEvent{Kind: mission.StepAnswered, Text: text, Task: &t}, by)
 			if err != nil {
 				return Answered{}, err
@@ -558,7 +559,7 @@ func (w *Workspace) AnswerTask(slug string, n int, by Actor, text string) (Answe
 	if t.Step > 0 && (t.Verb == mission.TaskReview || t.Verb == mission.TaskAnswer || t.Verb == mission.TaskLand) {
 		// A step that's yours, asked as the mission reached it: what your
 		// answer comes to is its kind's to say (mission's yoursKind).
-		if _, st, _, _, _, ok := w.machineStep(m.Slug); ok && st.N == t.Step && st.Step.Who == mission.WhoYou && st.Step.Type != mission.StepWait && t.Verb != mission.TaskApprove {
+		if _, st, _, _, _, ok := w.machineStep(m.Slug); ok && !st.Held() && st.N == t.Step && st.Step.Who == mission.WhoYou && st.Step.Type != mission.StepWait && t.Verb != mission.TaskApprove {
 			adv, err := w.advance(m.Slug, st.N, mission.StepEvent{Kind: mission.StepAnswered, Text: text, Task: &t}, by)
 			if err != nil {
 				return Answered{}, err

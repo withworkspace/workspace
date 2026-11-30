@@ -39,8 +39,8 @@ type Advanced struct {
 var errStepMoved = errors.New("the mission isn't at that step")
 
 // machineStep is the step the mission is at, with its kind and the phase
-// it's in, when its kind is a machine and it's been reached (it isn't
-// waiting for someone's call to start). kept is the epoch of the phase
+// it's in, when its kind is a machine (held, while it waits for someone's
+// call to start). kept is the epoch of the phase
 // its record keeps: 0 for a step reached before phases were kept, whose
 // phase is as its kind adopts it.
 func (w *Workspace) machineStep(slug string) (m *mission.Mission, st mission.StageState, kind mission.StepKind, p mission.StepPhase, kept int, ok bool) {
@@ -49,10 +49,10 @@ func (w *Workspace) machineStep(slug string) (m *mission.Mission, st mission.Sta
 		return nil, st, nil, p, 0, false
 	}
 	st, at := currentStep(w.Missions, m)
-	if !at || st.Held() {
+	if !at {
 		return m, st, nil, p, 0, false
 	}
-	kind, is := mission.KindOf(st.Step)
+	kind, is := mission.KindFor(st)
 	if !is {
 		return m, st, nil, p, 0, false
 	}
@@ -73,6 +73,14 @@ func (w *Workspace) stepCtx(m *mission.Mission, st mission.StageState) mission.S
 // kind whose phase follows what ws does at it: an Open Pull Request step
 // (prStand), and a step crew do (crewStand). "" for any other.
 func (w *Workspace) stand(m *mission.Mission, st mission.StageState) (stand, who string, until time.Time) {
+	if st.Held() {
+		// Whose call it is to start it: the orchestrator's while it's
+		// looking, else yours.
+		if r := m.Orchestrating; r != nil && w.now().Before(r.Until) {
+			return mission.HeldDeciding, "", r.Until
+		}
+		return mission.HeldYours, "", time.Time{}
+	}
 	switch st.Step.Type {
 	case mission.StepOpenPR:
 		stand, who = w.prStand(m, st)
@@ -183,8 +191,9 @@ func (w *Workspace) stood(slug string) {
 	if !ok {
 		return
 	}
-	switch st.Step.Type {
-	case mission.StepOpenPR, mission.StepWork, mission.StepVerify:
+	switch {
+	case st.Held():
+	case st.Step.Type == mission.StepOpenPR, st.Step.Type == mission.StepWork, st.Step.Type == mission.StepVerify:
 	default:
 		return
 	}
@@ -219,7 +228,7 @@ func (w *Workspace) enterCtx(m *mission.Mission, done string, st mission.StageSt
 // phase it begins in is kept, and what its kind asks for is done. It says
 // what it did.
 func (w *Workspace) enterStep(m *mission.Mission, done string, st mission.StageState) string {
-	kind, ok := mission.KindOf(st.Step)
+	kind, ok := mission.KindFor(st)
 	if !ok {
 		return ""
 	}
@@ -401,6 +410,17 @@ func (w *Workspace) effect(slug string, st mission.StageState, f mission.Effect,
 		}
 	case mission.EffectWake:
 		w.Notify(slug, mission.OrchestratorEvent{Trigger: f.Text})
+	case mission.EffectHold:
+		m, err := w.Missions.Load(slug)
+		if err != nil {
+			return nil, wrap(err)
+		}
+		out.Said = w.holdStep(m, f.Text, st)
+		if m, err = w.Missions.Load(slug); err != nil {
+			return nil, wrap(err)
+		}
+		stand, who, until := w.stand(m, st)
+		return &mission.StepEvent{Kind: mission.StepStood, Text: stand, By: who, Until: until}, nil
 	case mission.EffectStartCrew:
 		m, err := w.Missions.Load(slug)
 		if err != nil {
@@ -458,7 +478,7 @@ func (w *Workspace) tell(slug string, e mission.StepEvent, by Actor) Advanced {
 // its kind where that's a machine. It says what it did, or "" where the
 // mission isn't at step n any more.
 func (w *Workspace) passed(slug string, n int, by, why string, types ...string) (string, error) {
-	if _, st, _, _, _, ok := w.machineStep(slug); ok && st.N == n && slices.Contains(types, st.Step.Type) {
+	if _, st, _, _, _, ok := w.machineStep(slug); ok && !st.Held() && st.N == n && slices.Contains(types, st.Step.Type) {
 		adv, err := w.advance(slug, n, mission.StepEvent{Kind: mission.StepPassed, Text: why, By: by}, actorBy(by))
 		if errors.Is(err, errStepMoved) {
 			return "", nil

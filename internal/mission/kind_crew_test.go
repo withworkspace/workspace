@@ -74,3 +74,39 @@ func TestCrewKind(t *testing.T) {
 		t.Errorf("adopted as %+v", p)
 	}
 }
+
+// A step that waits for a call to start is held, whatever its kind, with
+// whoever's making the call.
+func TestHeldKind(t *testing.T) {
+	now := time.Date(2026, 11, 30, 12, 0, 0, 0, time.UTC)
+	m, st := yoursAt(t, "Work: Fix it.\n   - in: `api`\n   - only if: the cause is in the cache")
+	if k, ok := KindFor(st); !ok || k != (heldKind{}) {
+		t.Fatalf("a step that applies only if is %T", k)
+	}
+	c := StepCtx{M: m, Step: st, Now: now, Done: "Step 1 is done. "}
+	next := heldKind{}.Enter(c)
+	if p := next.Phase; p == nil || p.Name != HeldDeciding || p.Yield.Kind != YieldAgent || len(next.Effects) != 1 || next.Effects[0].Kind != EffectHold || next.Effects[0].Text != "Step 1 is done. " {
+		t.Fatalf("begins in %+v, doing %+v", next.Phase, next.Effects)
+	}
+	deciding := *next.Phase
+	until := now.Add(time.Minute)
+	if next := (heldKind{}).On(c, deciding, StepEvent{Kind: StepStood, Text: HeldYours}); next.Phase == nil || next.Phase.Name != HeldYours || next.Phase.Yield.Kind != YieldAsk {
+		t.Errorf("the orchestrator's off, or done: went to %+v", next.Phase)
+	}
+	if next := (heldKind{}).On(c, deciding, StepEvent{Kind: StepStood, Text: HeldDeciding, Until: until}); next.Phase != nil {
+		t.Errorf("stood where it was: went to %+v", next.Phase)
+	}
+	yours := heldPhase(HeldYours, c)
+	if next := (heldKind{}).On(c, yours, StepEvent{Kind: StepStood, Text: HeldDeciding, Until: until}); next.Phase == nil || !next.Phase.Yield.Until.Equal(until) {
+		t.Errorf("the orchestrator looks again: went to %+v", next.Phase)
+	}
+	// Nothing passes it while it's held: it's started, or skipped.
+	if next := (heldKind{}).On(c, yours, StepEvent{Kind: StepAccepted, By: "you"}); next.Exit != nil {
+		t.Errorf("accepted while held: %+v", next.Exit)
+	}
+	// Started, it's its own kind's.
+	st.Record = &StageRecord{Go: &now}
+	if k, ok := KindFor(st); !ok || k != (crewKind{}) {
+		t.Errorf("once started it's %T", k)
+	}
+}

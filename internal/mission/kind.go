@@ -127,6 +127,9 @@ const (
 	// EffectStartCrew: start the step's crew (or its verifier), or queue
 	// them for you. It comes to a StepStood.
 	EffectStartCrew = "start-crew"
+	// EffectHold: have whoever makes the call at a step that waits for
+	// one make it: the orchestrator, or you. It comes to a StepStood.
+	EffectHold = "hold"
 )
 
 // Effect is one thing for ws to do.
