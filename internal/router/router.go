@@ -159,14 +159,19 @@ func Serving() int {
 	if time.Since(servingAt) < 5*time.Second {
 		return servingPort
 	}
-	servingPort, servingAt = 0, time.Now()
+	servingPort, servingAt = servingNow(), time.Now()
+	return servingPort
+}
+
+// servingNow is Serving, asked again now: what a router said a moment ago
+// may have changed.
+var servingNow = func() int {
 	for _, p := range Ports {
 		if _, ok := WhoIs(p); ok {
-			servingPort = p
-			break
+			return p
 		}
 	}
-	return servingPort
+	return 0
 }
 
 var (
