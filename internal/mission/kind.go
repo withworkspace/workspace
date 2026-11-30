@@ -11,9 +11,10 @@ import "time"
 // those come to reaches it as the next event.
 //
 // The phase is kept on the step's record (StageRecord.Phase), so where a
-// step stands is said, not worked out again from what's around it. A
-// kind that isn't a machine yet is reached and passed as before
-// (ops' reachStep): KindOf says which are.
+// step stands is said, not worked out again from what's around it.
+// Every kind of a plan's step is one (KindOf), and a step that waits for
+// a call to start is one while it's held (KindFor); a brief's stage,
+// with no plan, isn't.
 
 // StepPhase is the phase a step is in, for a step whose kind is a
 // machine: what the kind calls it, how it waits, and since when.

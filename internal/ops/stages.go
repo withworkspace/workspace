@@ -237,15 +237,17 @@ func (w *Workspace) afterAccept(slug string, acc mission.StageState, states []mi
 	return w.reachStep(m, acc, next)
 }
 
-// reachStep is the mission reaching a stage, or a step of its plan, by its
-// kind (steps.go): crew are started on Work; you're asked at Review,
-// Decide and Land; the planner is asked to write the steps after its own,
-// and ws passes it once it has; ws opens an Open Pull Request step's pull
-// request, and passes the step when it merges; a Wait is yours to do, or
-// waited for, and watched where it has checks (waits.go). It says what it
+// reachStep is the mission reaching a stage, or a step of its plan. A
+// step of a plan is a machine, by its kind (mission.KindFor): it begins
+// in the phase its kind says, and ws does what the kind asks for
+// (enterStep): crew started on Work and Verify; you asked at Review,
+// Decide and Land; the planner asked to write the steps after its own; a
+// pull request opened at Open Pull Request; a Wait yours to do, or waited
+// for; and one that waits for a call to start held until it's made. A
+// brief's stage, with no plan, has crew started on it. It says what it
 // did.
 func (w *Workspace) reachStep(m *mission.Mission, acc, next mission.StageState) string {
-	if next.Step == nil {
+	if _, ok := mission.KindFor(next); !ok {
 		return w.startStage(m, next)
 	}
 	done := ""
@@ -255,23 +257,7 @@ func (w *Workspace) reachStep(m *mission.Mission, acc, next mission.StageState) 
 			done = fmt.Sprintf("Step %d is skipped. ", acc.N)
 		}
 	}
-	if next.Held() {
-		// It applies only if, or runs in each of several repos: whoever
-		// makes the call starts it (steprun.go). Held is its phase until
-		// then (mission's heldKind).
-		return w.enterStep(m, done, next)
-	}
-	switch next.Step.Type {
-	case mission.StepReview, mission.StepDecide, mission.StepLand:
-		return w.enterStep(m, done, next)
-	case mission.StepPlan:
-		return w.enterStep(m, done, next)
-	case mission.StepWait:
-		return w.reachWait(m, done, next)
-	case mission.StepOpenPR, mission.StepWork, mission.StepVerify:
-		return w.enterStep(m, done, next)
-	}
-	return w.startStage(m, next)
+	return w.enterStep(m, done, next)
 }
 
 // reviewHere is what a checkpoint asks of you besides going on, when the

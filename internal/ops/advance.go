@@ -18,8 +18,13 @@ import (
 // the kind asked for, and where that comes to another event (a look's
 // results), puts that to the kind too, until nothing more follows.
 //
-// So far Wait is the one kind that's a machine (mission.KindOf): every
-// other is reached and passed as before (reachStep).
+// Every kind of a plan's step is a machine (mission.KindOf), and a step
+// that waits for a call to start is one while it's held (mission.KindFor).
+// Three say what follows each event themselves, as a table: Wait, a step
+// that's yours (Review, Decide, Land) and Plan. The others (Open Pull
+// Request, Work, Verify, held) keep where the step stands as ws's own
+// code moves it (stand, stood), and pass it. A brief's stage, with no
+// plan, isn't one: it's started and accepted as before.
 
 // Advanced is what an event at a step came to.
 type Advanced struct {
