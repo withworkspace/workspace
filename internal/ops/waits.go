@@ -193,10 +193,10 @@ func (w *Workspace) CheckWaits() []string {
 			continue
 		}
 		cur, ok := currentStep(w.Missions, m)
-		if !ok || cur.Step.Type != mission.StepWait || cur.Held() {
+		if !ok || cur.Held() {
 			continue
 		}
-		w.tickWait(m, cur)
+		w.tickStep(m, cur)
 		if !cur.Step.Watched() || w.now().Before(cur.Watch().NextLook()) {
 			continue
 		}
@@ -208,18 +208,22 @@ func (w *Workspace) CheckWaits() []string {
 	return out
 }
 
-// tickWait tells a Wait step that time has passed, where that could move
-// it: one nobody's watching, which is yours to say of once it's waited a
-// while or all the mission's work has merged; and one whose look, begun
-// as you marked it done, never came back.
-func (w *Workspace) tickWait(m *mission.Mission, st mission.StageState) {
+// tickStep tells the step a mission is at that time has passed, where
+// that could move it: a Wait nobody's watching, which is yours to say of
+// once it's waited a while or all the mission's work has merged; and a
+// turn of ws's or an agent's that's past the time it had to be over by (a
+// look that never came back, a turn of the planner's that was lost).
+func (w *Workspace) tickStep(m *mission.Mission, st mission.StageState) {
 	_, _, _, p, _, ok := w.machineStep(m.Slug)
-	if !ok || p.Name != mission.WaitWaiting && p.Name != mission.WaitConfirming {
+	if !ok {
 		return
 	}
 	e := mission.StepEvent{Kind: mission.StepTick, Now: w.now()}
-	if p.Name == mission.WaitWaiting {
+	switch waiting := st.Step.Type == mission.StepWait && p.Name == mission.WaitWaiting; {
+	case waiting:
 		e.Landed = w.missionPRView(m).CapsulesLanded
+	case p.Yield.Until.IsZero() || !e.Now.After(p.Yield.Until):
+		return
 	}
 	w.advance(m.Slug, st.N, e, AsWS) //nolint:errcheck // moved on meanwhile: nothing to tell
 }

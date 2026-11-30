@@ -122,12 +122,12 @@ func TestAdvance_ALostLookIsMadeAgain(t *testing.T) {
 	os.WriteFile(filepath.Join(w.Root(), "released"), nil, 0o644)
 
 	clock = clock.Add(time.Minute)
-	w.tickWait(mustLoad(t, w, "cache"), stepOf(t, w, 2))
+	w.tickStep(mustLoad(t, w, "cache"), stepOf(t, w, 2))
 	if stepOf(t, w, 2).Accepted() {
 		t.Fatal("looked again within the look's own time")
 	}
 	clock = clock.Add(5 * time.Minute)
-	w.tickWait(mustLoad(t, w, "cache"), stepOf(t, w, 2))
+	w.tickStep(mustLoad(t, w, "cache"), stepOf(t, w, 2))
 	st := stepOf(t, w, 2)
 	if !st.Accepted() || st.Record.AcceptedBy != "you" || st.Record.Why != "marked done by the user, and `test -f released` is met: tagged v2" {
 		t.Errorf("step 2 = %+v", st.Record)

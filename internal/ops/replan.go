@@ -149,21 +149,6 @@ func (w *Workspace) askPlanner(m *mission.Mission, ask string, by Actor) (*conve
 	return c, nil
 }
 
-// plannerAtStep asks the planner to write the steps after its own: the
-// mission has reached it. It says what it did.
-func (w *Workspace) plannerAtStep(m *mission.Mission, done string, st mission.StageState) (string, error) {
-	ask := fmt.Sprintf("%sThe mission has reached step %d, yours: %s\n\nWrite the steps after it, from what the steps before it made, and write the plan with them. Once you have, ws passes this step and moves on.", done, st.N, sentence(st.Plain()))
-	if st.Step.Makes != "" {
-		ask += fmt.Sprintf(" It makes: %s.", strings.TrimSuffix(st.Step.Makes, "."))
-	}
-	c, err := w.askPlanner(m, ask, AsWS)
-	if err != nil {
-		return "", err
-	}
-	w.Missions.AppendLogAfter(m.Slug, mission.Event{Kind: mission.EventNote, Crew: "ws", Text: fmt.Sprintf("asked the planner at step %d, in %s: write the steps after it", st.N, c.ID)})
-	return fmt.Sprintf("step %d is the planner's: asked in %s to write the next steps, then the mission moves on", st.N, c.ID), nil
-}
-
 // Revised is a plan the planner wrote again: applied (and, at its own
 // step, the step passed), or proposed to you.
 type Revised struct {
@@ -254,6 +239,9 @@ func (w *Workspace) RevisePlan(slug, id, text string) (Revised, error) {
 		if err != nil {
 			return Revised{}, err
 		}
+		if atPlanner {
+			w.tell(m.Slug, mission.StepEvent{Kind: mission.StepPlanProposed}, AsWS)
+		}
 		out.Proposed = len(c.Proposals)
 		w.Missions.AppendLogAfter(m.Slug, mission.Event{Kind: mission.EventNote, Crew: "planner", Text: fmt.Sprintf("proposed a revision of the plan, in %s: %s (%s)", id, strings.TrimSuffix(rev.Why(), "."), rev.Summary())})
 		return out, nil
@@ -280,7 +268,8 @@ func (w *Workspace) RevisePlan(slug, id, text string) (Revised, error) {
 // passPlannerStep passes the planner's step n, the planner having written
 // what's after it, and moves the plan on. It says what it did.
 func (w *Workspace) passPlannerStep(slug string, n int, why string) string {
-	return w.passStep(slug, n, "planner", why, mission.StepPlan)
+	adv, _ := w.advance(slug, n, mission.StepEvent{Kind: mission.StepPlanWritten, Text: why}, AsWS) // passed meanwhile: nothing to pass
+	return adv.Said
 }
 
 // replanning is the plan as the planner comes back to it, once the

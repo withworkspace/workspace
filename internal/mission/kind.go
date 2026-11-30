@@ -51,6 +51,19 @@ const (
 	StepAnswered = "answered"
 	// StepLanded: the step's capsule (Text, repo/name) landed.
 	StepLanded = "landed"
+	// StepPlannerAsked: the planner was asked, in the conversation Text.
+	// StepPlannerFailed: it couldn't be (Text says why).
+	StepPlannerAsked  = "planner-asked"
+	StepPlannerFailed = "planner-failed"
+	// StepTurnBegan, StepTurnEnded: a turn of the planner's in its
+	// conversation began, or is over.
+	StepTurnBegan = "turn-began"
+	StepTurnEnded = "turn-ended"
+	// StepPlanProposed: the planner wrote a revision that's yours to
+	// confirm. StepPlanWritten: the plan's written with the steps after
+	// the planner's (Text says how).
+	StepPlanProposed = "plan-proposed"
+	StepPlanWritten  = "plan-written"
 )
 
 // StepEvent is something that happened at a step.
@@ -89,6 +102,9 @@ const (
 	EffectDecide = "decide"
 	// EffectWake: have the orchestrator look, for Text (its trigger).
 	EffectWake = "wake"
+	// EffectAskPlanner: ask the planner, in its conversation, Text. It
+	// comes to a StepPlannerAsked, or a StepPlannerFailed.
+	EffectAskPlanner = "ask-planner"
 )
 
 // Effect is one thing for ws to do.
@@ -166,6 +182,8 @@ func KindOf(st *Step) (StepKind, bool) {
 		return waitKind{}, true
 	case StepReview, StepDecide, StepLand:
 		return yoursKind{}, true
+	case StepPlan:
+		return planKind{}, true
 	}
 	return nil, false
 }

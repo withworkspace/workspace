@@ -264,16 +264,7 @@ func (w *Workspace) reachStep(m *mission.Mission, acc, next mission.StageState) 
 	case mission.StepReview, mission.StepDecide, mission.StepLand:
 		return w.enterStep(m, done, next)
 	case mission.StepPlan:
-		said, err := w.plannerAtStep(m, done, next)
-		if err == nil {
-			return said
-		}
-		// The planner can't be asked: the user writes what's after it.
-		text := fmt.Sprintf("%sStep %d is the planner's: %s Could not ask the planner (%v): write the next steps in the plan, then go on.", done, next.N, sentence(next.Plain()), err)
-		if _, err := w.Missions.AskAtStep(m.Slug, mission.TaskApprove, text, next.N); err != nil {
-			return "could not ask the user: " + err.Error()
-		}
-		return fmt.Sprintf("could not ask the planner at step %d: asking the user to write the next steps", next.N)
+		return w.enterStep(m, done, next)
 	case mission.StepWait:
 		return w.reachWait(m, done, next)
 	case mission.StepOpenPR:
@@ -552,10 +543,21 @@ func (w *Workspace) AnswerTask(slug string, n int, by Actor, text string) (Answe
 			return out, err
 		}
 	}
+	if t.Step > 0 && t.Verb == mission.TaskApprove {
+		// The planner's step, asked of you when the planner couldn't be:
+		// its kind's to say (mission's planKind).
+		if _, st, _, _, _, ok := w.machineStep(m.Slug); ok && st.N == t.Step && st.Step.Type == mission.StepPlan {
+			adv, err := w.advance(m.Slug, st.N, mission.StepEvent{Kind: mission.StepAnswered, Text: text, Task: &t}, by)
+			if err != nil {
+				return Answered{}, err
+			}
+			return Answered{Slug: m.Slug, Next: adv.Said}, nil
+		}
+	}
 	if t.Step > 0 && (t.Verb == mission.TaskReview || t.Verb == mission.TaskAnswer || t.Verb == mission.TaskLand) {
 		// A step that's yours, asked as the mission reached it: what your
 		// answer comes to is its kind's to say (mission's yoursKind).
-		if _, st, _, _, _, ok := w.machineStep(m.Slug); ok && st.N == t.Step && st.Step.Who == mission.WhoYou && st.Step.Type != mission.StepWait {
+		if _, st, _, _, _, ok := w.machineStep(m.Slug); ok && st.N == t.Step && st.Step.Who == mission.WhoYou && st.Step.Type != mission.StepWait && t.Verb != mission.TaskApprove {
 			adv, err := w.advance(m.Slug, st.N, mission.StepEvent{Kind: mission.StepAnswered, Text: text, Task: &t}, by)
 			if err != nil {
 				return Answered{}, err

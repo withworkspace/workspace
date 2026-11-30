@@ -2,6 +2,7 @@ package ops
 
 import (
 	"errors"
+	"fmt"
 
 	"github.com/withworkspace/workspace/internal/mission"
 )
@@ -97,8 +98,20 @@ func (w *Workspace) enterStep(m *mission.Mission, done string, st mission.StageS
 	}
 	next := kind.Enter(w.enterCtx(m, done, st))
 	var out Advanced
-	if _, err := w.follow(m.Slug, st, kept, next, AsWS, &out); err != nil {
+	follows, err := w.follow(m.Slug, st, kept, next, AsWS, &out)
+	if err != nil {
 		return err.Error()
+	}
+	if follows != nil {
+		// What reaching it came to (the planner asked, or not): its
+		// kind's to say what that means.
+		adv, err := w.advance(m.Slug, st.N, *follows, AsWS)
+		if err != nil && !errors.Is(err, errStepMoved) {
+			return err.Error()
+		}
+		if adv.Said != "" {
+			out.Said = adv.Said
+		}
 	}
 	return out.Said
 }
@@ -243,6 +256,30 @@ func (w *Workspace) effect(slug string, st mission.StageState, f mission.Effect,
 		}
 	case mission.EffectWake:
 		w.Notify(slug, mission.OrchestratorEvent{Trigger: f.Text})
+	case mission.EffectAskPlanner:
+		m, err := w.Missions.Load(slug)
+		if err != nil {
+			return nil, wrap(err)
+		}
+		c, err := w.askPlanner(m, f.Text, AsWS)
+		if err != nil {
+			return &mission.StepEvent{Kind: mission.StepPlannerFailed, Text: err.Error()}, nil
+		}
+		w.Missions.AppendLogAfter(slug, mission.Event{Kind: mission.EventNote, Crew: "ws", Text: fmt.Sprintf("asked the planner at step %d, in %s: write the steps after it", st.N, c.ID)})
+		return &mission.StepEvent{Kind: mission.StepPlannerAsked, Text: c.ID}, nil
 	}
 	return nil, nil
+}
+
+// tell puts something that happened to the step the mission is at, if
+// its kind is a machine, and nothing if it isn't, or the mission's moved
+// on: for what's told from beside the step (the planner's turn beginning
+// and ending, a capsule landing), which doesn't know what step it's at.
+func (w *Workspace) tell(slug string, e mission.StepEvent, by Actor) Advanced {
+	_, st, _, _, _, ok := w.machineStep(slug)
+	if !ok {
+		return Advanced{}
+	}
+	adv, _ := w.advance(slug, st.N, e, by) // moved on meanwhile: nothing to tell
+	return adv
 }

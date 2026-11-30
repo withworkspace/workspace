@@ -112,6 +112,7 @@ func (w *Workspace) markPlanning(kind string, sc doc.Scope, id string) {
 		return
 	}
 	w.Missions.StartPlanning(sc.Mission, id) //nolint:errcheck // a mark
+	w.tell(sc.Mission, mission.StepEvent{Kind: mission.StepTurnBegan}, AsWS)
 }
 
 // isPlannerTalk is whether a mission's conversation is the one its planner
