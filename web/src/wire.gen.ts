@@ -2472,6 +2472,14 @@ export interface HarnessTranscriptTodo {
  */
 export interface Headline {
     court: MissionCourt; // agent, you, outside; "" when archived
+    /**
+     * Yield is how it waits, which its court follows from (ask, look or
+     * do: yours; agent or busy: the agents'; outside), and Path where it
+     * was raised: on the mission's route (route/step:3/checking) or
+     * beside it (crew:c2, doc:<ref>).
+     */
+    yield?: string;
+    path?: string;
     kind: string; // crew-asks, flag, merge, awaiting-review…
     group: HeadlineGroup; // needs-you, in-progress, waiting, up-next, past
     label: string; // a few words, with a glyph: "? asks"

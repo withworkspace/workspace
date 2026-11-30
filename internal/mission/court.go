@@ -145,7 +145,12 @@ type Action struct {
 // Headline is where a mission stands: whose court it's in, in a sentence,
 // and what moves it on.
 type Headline struct {
-	Court  Court
+	// Court follows from Yield: Resolve sets it (yourHeadlines), and it's
+	// never given otherwise.
+	Court Court
+	// Yield is how it waits, and Path where it was raised (yield.go).
+	Yield  Yield
+	Path   string
 	Kind   Kind
 	Label  string // a few words for lists, with a glyph: "? asks"
 	Text   string // one sentence: "c2 asks: which cache key?"
@@ -461,14 +466,86 @@ func timeOr(t *time.Time, or time.Time) time.Time {
 // in your court and outside, and of those in the agents' court the one
 // most pressing (oneBanner), all most pressing first. The first is the
 // mission's; there's always one.
-func Resolve(s Snapshot) []Headline {
+func Resolve(s Snapshot) []Headline { return oneBanner(s.Headlines()) }
+
+// yourHeadlines gives each headline its court, from how it waits: the one
+// place a court is decided.
+func yourHeadlines(hs []Headline) []Headline {
+	for i := range hs {
+		hs[i].Court = hs[i].Yield.Court()
+	}
+	return hs
+}
+
+// crewIDs is the ids of crew.
+func crewIDs(crew []Crew) []string {
+	ids := make([]string, len(crew))
+	for i, c := range crew {
+		ids[i] = c.ID
+	}
+	return ids
+}
+
+// stagePath is the path of a phase of a stage of the route: the whole
+// brief, with no stages, is the route's one.
+func stagePath(st StageState, phase string) string {
+	if st.Implicit {
+		return routePath(phase)
+	}
+	return stepPath(st.N, phase)
+}
+
+// queuedPath is where crew queued for you to launch wait: at the stage
+// they're for, when they're for one.
+func queuedPath(stage int) string {
+	if stage > 0 {
+		return stepPath(stage, "queued")
+	}
+	return routePath("queued")
+}
+
+// writingPath is where a pull request being written is: at the step
+// that opens it, or, asked for outside one, beside the route.
+func writingPath(p WritingPR) string {
+	if p.Step > 0 {
+		return stepPath(p.Step, "writing-pr")
+	}
+	return "capsule:" + p.Capsule + "/pr"
+}
+
+// plannerPath is where the planner's conversation stands: at the plan's
+// step that's the planner's, while the mission's at it, else beside the
+// route.
+func (s Snapshot) plannerPath(talk, phase string) string {
+	if st, ok := s.currentStep(); ok && st.Step.Type == StepPlan {
+		return stepPath(st.N, phase)
+	}
+	return "talk:" + talk
+}
+
+// capsulePath is where a capsule's pull request, or what it has to land,
+// stands: at the step that's there for it (an Open Pull Request step, a
+// Land step), while the mission's at it, else beside the route.
+func (s Snapshot) capsulePath(capsule, phase string) string {
+	if st, ok := s.currentStep(); ok {
+		if phase == "pr" && st.Step.Type == StepOpenPR || phase == "land" && st.Step.Type == StepLand {
+			return stepPath(st.N, phase)
+		}
+	}
+	return "capsule:" + capsule + "/" + phase
+}
+
+// Headlines is every headline that applies to the mission, most pressing
+// first, each with how it waits (Yield), where it was raised (Path) and
+// so whose court it's in. Resolve keeps one of the agents' court.
+func (s Snapshot) Headlines() []Headline {
 	m := s.M
 	if s.State == Archived {
-		return []Headline{{Kind: KindArchived, Label: "archived", Text: "Archived"}}
+		return yourHeadlines([]Headline{{Path: routePath("archived"), Kind: KindArchived, Label: "archived", Text: "Archived"}})
 	}
 	if e := m.Ending; e != nil && s.State.Ended() {
 		// It ended, as you said: what's left of it is history.
-		return []Headline{endedHeadline(*e)}
+		return yourHeadlines([]Headline{endedHeadline(*e)})
 	}
 	var out []Headline
 	add := func(h Headline) { out = append(out, h) }
@@ -488,7 +565,7 @@ func Resolve(s Snapshot) []Headline {
 				// Their session ended under the question (a restart,
 				// say), but it's still theirs to have answered: a reply
 				// resumes them with it.
-				add(Headline{Court: CourtYou, Kind: KindCrewAsks, Label: "? asks", By: c.ID, Since: timeOr(c.StatusAt, since),
+				add(Headline{Yield: askYou, Path: crewPath(c.ID), Kind: KindCrewAsks, Label: "? asks", By: c.ID, Since: timeOr(c.StatusAt, since),
 					Text:   c.ID + " asked, then its session ended (a reply resumes it): " + c.Note,
 					Action: Action{Verb: VerbReply, Label: "answer " + c.ID, Target: c.ID}})
 			}
@@ -497,7 +574,7 @@ func Resolve(s Snapshot) []Headline {
 			if c.Status != CrewAsking { // its question tool
 				question, options = firstNonEmpty(c.Notice, "a question"), c.Options
 			}
-			add(Headline{Court: CourtYou, Kind: KindCrewAsks, Label: "? asks", By: c.ID, Since: since,
+			add(Headline{Yield: askYou, Path: crewPath(c.ID), Kind: KindCrewAsks, Label: "? asks", By: c.ID, Since: since,
 				Text:   c.ID + " asks: " + question,
 				Action: Action{Verb: VerbReply, Label: "answer " + c.ID, Target: c.ID, Options: options}})
 		case CrewPermission:
@@ -505,7 +582,7 @@ func Resolve(s Snapshot) []Headline {
 			if c.Notice != "" {
 				text += ": " + c.Notice
 			}
-			add(Headline{Court: CourtYou, Kind: KindPermission, Label: "? permission", By: c.ID, Since: since, Text: text,
+			add(Headline{Yield: doYou, Path: crewPath(c.ID), Kind: KindPermission, Label: "? permission", By: c.ID, Since: since, Text: text,
 				Action: Action{Verb: VerbPermission, Label: "go to " + c.ID, Target: c.ID}})
 		case CrewWaiting:
 			if s.orchestrating() && c.Status == "" && !c.Conversing {
@@ -522,7 +599,7 @@ func Resolve(s Snapshot) []Headline {
 			if said := firstLine(c.LastReply, 120); said != "" {
 				text += ": " + said
 			}
-			add(Headline{Court: CourtYou, Kind: KindReplied, Label: "◐ waiting", By: c.ID, Since: since, Text: text,
+			add(Headline{Yield: askYou, Path: crewPath(c.ID), Kind: KindReplied, Label: "◐ waiting", By: c.ID, Since: since, Text: text,
 				Action: Action{Verb: VerbReply, Label: "reply to " + c.ID, Target: c.ID}})
 		case CrewStarting:
 			starting = append(starting, c)
@@ -547,7 +624,7 @@ func Resolve(s Snapshot) []Headline {
 		if l.What != "" {
 			text += " on " + l.What
 		}
-		add(Headline{Court: CourtAgent, Kind: KindLaunching, Label: "… starting", By: "ws", Since: l.Since, Text: text,
+		add(Headline{Yield: busyYield(time.Time{}), Path: routePath("starting"), Kind: KindLaunching, Label: "… starting", By: "ws", Since: l.Since, Text: text,
 			Action: Action{Label: "nothing to do"}})
 	}
 	// onIt: crew are at work on it, or about to be.
@@ -566,12 +643,12 @@ func Resolve(s Snapshot) []Headline {
 			continue
 		}
 		if t.Verb == TaskDo && t.Step > 0 {
-			add(Headline{Court: CourtYou, Kind: KindToDo, Label: "→ to do", By: firstNonEmpty(t.By, "ws"), Since: t.At,
+			add(Headline{Yield: doYou, Path: t.Path(), Kind: KindToDo, Label: "→ to do", By: firstNonEmpty(t.By, "ws"), Since: t.At,
 				Text:   t.Text,
 				Action: Action{Verb: VerbAnswer, Label: "mark done", Options: t.Options, Target: strconv.Itoa(t.N)}})
 			continue
 		}
-		flag := Headline{Court: CourtYou, Kind: KindFlag, Label: "! asks you", By: firstNonEmpty(t.By, "orchestrator"), Since: t.At,
+		flag := Headline{Yield: askYou, Path: t.Path(), Kind: KindFlag, Label: "! asks you", By: firstNonEmpty(t.By, "orchestrator"), Since: t.At,
 			Text:   flagWho(t.By) + ": " + t.Text,
 			Action: Action{Verb: VerbAnswer, Label: "answer", Options: t.Options, Target: strconv.Itoa(t.N)}}
 		if t.Verb == TaskChecks && t.Step > 0 {
@@ -580,7 +657,7 @@ func Resolve(s Snapshot) []Headline {
 			states, _ := m.StageProgress(s.Brief)
 			flag.Action.Look = m.ChecksLooks(states, t.Step)
 			if i := slices.IndexFunc(flag.Action.Look, func(l Look) bool { return !l.Approved }); i >= 0 {
-				flag.Action.Label = "verify " + flag.Action.Look[i].Name
+				flag.Yield, flag.Action.Label = lookYou, "verify "+flag.Action.Look[i].Name
 			} else if len(flag.Action.Look) > 0 {
 				// You've approved what shows them, and the step still
 				// waits (ws didn't pass it then: the capsule had moved
@@ -593,7 +670,7 @@ func Resolve(s Snapshot) []Headline {
 		add(flag)
 	}
 	for _, rr := range s.ReReview {
-		add(Headline{Court: CourtYou, Kind: KindReReview, Label: "↻ re-review", By: rr.Capsule,
+		add(Headline{Yield: lookYou, Path: "capsule:" + rr.Capsule + "/re-review", Kind: KindReReview, Label: "↻ re-review", By: rr.Capsule,
 			Text: fmt.Sprintf("%s is ready for re-review: %s asked for changes; %d of %d comments answered",
 				rr.Capsule, rr.Review, rr.Answered, rr.Total),
 			Action: Action{Verb: VerbReview, Label: "review " + rr.Capsule, Target: rr.Capsule}})
@@ -603,7 +680,7 @@ func Resolve(s Snapshot) []Headline {
 		if r.Waiting > 1 {
 			comments = fmt.Sprintf("%d comments", r.Waiting)
 		}
-		add(Headline{Court: CourtAgent, Kind: KindAnswering, Label: "… answering", By: r.Name,
+		add(Headline{Yield: agentYield("thread agent", time.Time{}), Path: "doc:" + r.Doc, Kind: KindAnswering, Label: "… answering", By: r.Name,
 			Text:   fmt.Sprintf("An agent is answering %s on %s (%s)", comments, r.Name, strings.Join(r.Threads, ", ")),
 			Action: Action{Verb: VerbReviewDoc, Label: "read " + r.Name, Target: r.Doc}})
 	}
@@ -612,7 +689,7 @@ func Resolve(s Snapshot) []Headline {
 		if r.Waiting > 1 {
 			replies = fmt.Sprintf("%d replies", r.Waiting)
 		}
-		add(Headline{Court: CourtYou, Kind: KindReplies, Label: "↩ replies", By: r.Name,
+		add(Headline{Yield: lookYou, Path: "doc:" + r.Doc, Kind: KindReplies, Label: "↩ replies", By: r.Name,
 			Text:   fmt.Sprintf("%s on %s, waiting for you (%s)", replies, r.Name, strings.Join(r.Threads, ", ")),
 			Action: Action{Verb: VerbReviewDoc, Label: "read replies on " + r.Name, Target: r.Doc}})
 	}
@@ -621,15 +698,15 @@ func Resolve(s Snapshot) []Headline {
 	if b := s.Threads.Briefing; b != nil && s.State == Briefing && m.Launching == nil {
 		switch {
 		case b.Answering:
-			add(Headline{Court: CourtAgent, Kind: KindBriefing, Label: "● briefing", By: b.ID,
+			add(Headline{Yield: agentYield("briefing agent", time.Time{}), Path: routePath("briefing"), Kind: KindBriefing, Label: "● briefing", By: b.ID,
 				Text:   "The briefing agent is working in " + b.ID,
 				Action: Action{Verb: VerbTalk, Label: "open " + b.ID, Target: b.ID}})
 		case b.Proposed:
-			add(Headline{Court: CourtYou, Kind: KindBriefTalk, Label: "↩ brief", By: b.ID,
+			add(Headline{Yield: lookYou, Path: routePath("briefing"), Kind: KindBriefTalk, Label: "↩ brief", By: b.ID,
 				Text:   "Brief proposed in " + b.ID + ": confirming starts the mission",
 				Action: Action{Verb: VerbTalk, Label: "read brief", Target: b.ID}})
 		case b.Waiting:
-			add(Headline{Court: CourtYou, Kind: KindBriefTalk, Label: "↩ briefing", By: b.ID,
+			add(Headline{Yield: askYou, Path: routePath("briefing"), Kind: KindBriefTalk, Label: "↩ briefing", By: b.ID,
 				Text:   "The briefing agent is waiting for you in " + b.ID,
 				Action: Action{Verb: VerbTalk, Label: "answer", Target: b.ID}})
 		}
@@ -638,11 +715,11 @@ func Resolve(s Snapshot) []Headline {
 		// Briefed, its briefing conversation is the planner's.
 		switch {
 		case b.Answering:
-			add(Headline{Court: CourtAgent, Kind: KindBriefing, Label: "● planning", By: "planner",
+			add(Headline{Yield: agentYield("planner", time.Time{}), Path: s.plannerPath(b.ID, "planning"), Kind: KindBriefing, Label: "● planning", By: "planner",
 				Text:   "The planner is working on the plan in " + b.ID,
 				Action: Action{Verb: VerbTalk, Label: "open " + b.ID, Target: b.ID}})
 		case b.PlanWhy != "":
-			add(Headline{Court: CourtYou, Kind: KindBriefTalk, Label: "↩ plan", By: "planner",
+			add(Headline{Yield: lookYou, Path: s.plannerPath(b.ID, "revision"), Kind: KindBriefTalk, Label: "↩ plan", By: "planner",
 				Text:   "The planner proposes a plan revision in " + b.ID + ": " + strings.TrimSuffix(b.PlanWhy, "."),
 				Action: Action{Verb: VerbTalk, Label: "read revision", Target: b.ID}})
 		}
@@ -653,13 +730,13 @@ func Resolve(s Snapshot) []Headline {
 		if n > 1 {
 			them = "them"
 		}
-		add(Headline{Court: CourtYou, Kind: KindProposed, Label: "↩ to confirm", By: p.ID,
+		add(Headline{Yield: lookYou, Path: "talk:" + p.ID, Kind: KindProposed, Label: "↩ to confirm", By: p.ID,
 			Text:   fmt.Sprintf("%s proposes %s: confirm or decline %s", p.ID, what, them),
 			Action: Action{Verb: VerbTalk, Label: "read " + p.ID, Target: p.ID}})
 	}
 	if !onIt {
 		for _, r := range s.Threads.Approve {
-			add(Headline{Court: CourtYou, Kind: KindApprove, Label: "✓ approve", By: r.Name,
+			add(Headline{Yield: lookYou, Path: "doc:" + r.Doc, Kind: KindApprove, Label: "✓ approve", By: r.Name,
 				Text:   r.Name + " has no open threads: approve?",
 				Action: Action{Verb: VerbReviewDoc, Label: "approve " + r.Name, Target: r.Doc}})
 		}
@@ -669,7 +746,7 @@ func Resolve(s Snapshot) []Headline {
 		if d.Capsule != "" {
 			text += " in " + d.Capsule
 		}
-		add(Headline{Court: CourtYou, Kind: KindQueued, Label: "→ next crew", By: firstNonEmpty(d.By, "orchestrator"), Since: d.At,
+		add(Headline{Yield: askYou, Path: queuedPath(d.Stage), Kind: KindQueued, Label: "→ next crew", By: firstNonEmpty(d.By, "orchestrator"), Since: d.At,
 			Text:   text + ": " + d.Text,
 			Action: Action{Verb: VerbLaunchNext, Label: "launch queued crew"}})
 	}
@@ -680,11 +757,11 @@ func Resolve(s Snapshot) []Headline {
 		}
 		st, _ := s.Crew(c)
 		if st == CrewEnded && c.Conversation != "" {
-			add(Headline{Court: CourtYou, Kind: KindResume, Label: "↻ resume", By: c.ID,
+			add(Headline{Yield: askYou, Path: crewPath(c.ID), Kind: KindResume, Label: "↻ resume", By: c.ID,
 				Text:   "Resume " + c.ID + " with: " + c.ResumeWith,
 				Action: Action{Verb: VerbResume, Label: "resume " + c.ID, Target: c.ID}})
 		} else if st == CrewHandedBack || st == CrewWaiting {
-			add(Headline{Court: CourtYou, Kind: KindResume, Label: "↻ resume", By: c.ID,
+			add(Headline{Yield: askYou, Path: crewPath(c.ID), Kind: KindResume, Label: "↻ resume", By: c.ID,
 				Text:   c.ID + " should carry on: " + c.ResumeWith,
 				Action: Action{Verb: VerbReply, Label: "tell " + c.ID, Target: c.ID}})
 		}
@@ -694,7 +771,7 @@ func Resolve(s Snapshot) []Headline {
 		add(concludeHeadline(*c))
 	} else if c != nil && s.State != Landed {
 		// Suggested before missions had endings: it only looks finished.
-		add(Headline{Court: CourtYou, Kind: KindWrapUp, Label: "✓ wrap up", By: firstNonEmpty(c.By, "orchestrator"), Since: c.At,
+		add(Headline{Yield: askYou, Path: routePath("z"), Kind: KindWrapUp, Label: "✓ wrap up", By: firstNonEmpty(c.By, "orchestrator"), Since: c.At,
 			Text:   "Looks finished: " + c.Text,
 			Action: Action{Verb: VerbArchive, Label: "archive"}})
 	}
@@ -711,13 +788,15 @@ func Resolve(s Snapshot) []Headline {
 	// Or ws opening one you wrote, behind your asking.
 	for _, p := range m.WritingPRs {
 		text, label, by := "The PR writer is writing "+p.Capsule+"'s pull request", "… writing", "the PR writer"
+		y := agentYield("PR writer", time.Time{})
 		if p.Title != "" {
 			text, label, by = "Opening "+p.Capsule+"'s pull request", "… opening", "ws"
+			y = busyYield(time.Time{})
 		}
 		if p.Step > 0 {
 			text += fmt.Sprintf(", for step %d", p.Step)
 		}
-		add(Headline{Court: CourtAgent, Kind: KindWritingPR, Label: label, By: by, Since: p.Since, Text: text,
+		add(Headline{Yield: y, Path: writingPath(p), Kind: KindWritingPR, Label: label, By: by, Since: p.Since, Text: text,
 			Action: Action{Label: "nothing to do"}})
 	}
 
@@ -728,7 +807,7 @@ func Resolve(s Snapshot) []Headline {
 		if su.Start {
 			text += ", then starting it"
 		}
-		add(Headline{Court: CourtAgent, Kind: KindMovingOn, Label: "… setting up", By: "ws", Since: su.Since,
+		add(Headline{Yield: busyYield(time.Time{}), Path: routePath("setting-up"), Kind: KindMovingOn, Label: "… setting up", By: "ws", Since: su.Since,
 			Text: text, Action: Action{Label: "nothing to do"}})
 	}
 	if mv := m.Moving; mv != nil {
@@ -736,7 +815,7 @@ func Resolve(s Snapshot) []Headline {
 		if mv.Step == 0 {
 			text = "Starting the step it's at"
 		}
-		add(Headline{Court: CourtAgent, Kind: KindMovingOn, Label: "… moving on", By: "ws", Since: mv.Since,
+		add(Headline{Yield: busyYield(time.Time{}), Path: routePath("passing"), Kind: KindMovingOn, Label: "… moving on", By: "ws", Since: mv.Since,
 			Text: text, Action: Action{Label: "nothing to do"}})
 	}
 
@@ -744,7 +823,7 @@ func Resolve(s Snapshot) []Headline {
 	// Its run is marked underway as the event it's for is taken (ops.Notify),
 	// so there's no gap to guess across.
 	if r := m.Orchestrating; s.orchestrating() {
-		add(Headline{Court: CourtAgent, Kind: KindDeciding, Label: "◆ deciding", By: "orchestrator", Since: r.Since,
+		add(Headline{Yield: agentYield("orchestrator", r.Until), Path: routePath("deciding"), Kind: KindDeciding, Label: "◆ deciding", By: "orchestrator", Since: r.Since,
 			Text:   "The orchestrator is looking at " + firstNonEmpty(r.For, "the mission"),
 			Action: Action{Verb: VerbLog, Label: "open log"}})
 	} else if s.OrchestratorOff && !checking {
@@ -765,7 +844,7 @@ func Resolve(s Snapshot) []Headline {
 	// it's passed, and "nothing for you to do" said of the same wait would
 	// stand in front of marking it done.
 	if w := m.Waiting; w != nil && !stepWaits {
-		add(Headline{Court: CourtOutside, Kind: KindWaitingOn, Label: "⧗ waiting", By: firstNonEmpty(w.By, "orchestrator"), Since: w.At,
+		add(Headline{Yield: outsideYield(w.Text), Path: routePath("waiting"), Kind: KindWaitingOn, Label: "⧗ waiting", By: firstNonEmpty(w.By, "orchestrator"), Since: w.At,
 			Text:   "Waiting on " + w.Text + " · nothing for you to do",
 			Action: Action{Label: "nothing to do"}})
 	}
@@ -792,7 +871,9 @@ func Resolve(s Snapshot) []Headline {
 		if pr.Merged || busyIn[pr.Capsule] || crewStep || s.State == Parked {
 			continue
 		}
-		add(prHeadline(pr))
+		h := prHeadline(pr)
+		h.Path = s.capsulePath(pr.Capsule, "pr")
+		add(h)
 	}
 
 	// Capsules with no pull request to wait on: theirs to land is yours,
@@ -802,14 +883,17 @@ func Resolve(s Snapshot) []Headline {
 		if d.Ahead == 0 || busyIn[d.Capsule] || crewStep || again || s.State == Parked {
 			continue
 		}
-		add(landHeadline(d))
+		h := landHeadline(d)
+		h.Path = s.capsulePath(d.Capsule, "land")
+		add(h)
 	}
 
 	if len(out) == 0 {
 		out = append(out, s.restingHeadline())
 	}
+	out = yourHeadlines(out)
 	slices.SortStableFunc(out, func(a, b Headline) int { return a.Kind.Rank() - b.Kind.Rank() })
-	return oneBanner(out)
+	return out
 }
 
 // oneBanner keeps one headline of the agents' court, the first: several
@@ -831,10 +915,10 @@ func oneBanner(hs []Headline) []Headline {
 // workingHeadline is crew at work: one, or several.
 func workingHeadline(s Snapshot, working []Crew, since time.Time) Headline {
 	c := working[0]
-	h := Headline{Court: CourtAgent, Kind: KindWorking, Label: "● working", By: c.ID, Since: since,
+	h := Headline{Yield: agentYield(c.ID, time.Time{}), Path: crewPath(crewIDs(working)...), Kind: KindWorking, Label: "● working", By: c.ID, Since: since,
 		Action: Action{Verb: VerbWatch, Label: "watch " + c.ID, Target: c.ID}}
 	if s.State == Briefing || c.Role == RoleBriefing {
-		h.Kind, h.Label = KindBriefing, "● briefing"
+		h.Kind, h.Label, h.Path = KindBriefing, "● briefing", routePath("briefing")
 		h.Text = c.ID + " is writing the brief and lifting capsules"
 		return h
 	}
@@ -864,7 +948,7 @@ func workingHeadline(s Snapshot, working []Crew, since time.Time) Headline {
 // up, and nothing of their own done yet.
 func startingHeadline(starting []Crew) Headline {
 	c := starting[0]
-	h := Headline{Court: CourtAgent, Kind: KindLaunching, Label: "… starting", By: c.ID, Since: *c.Starting,
+	h := Headline{Yield: busyYield(time.Time{}), Path: crewPath(crewIDs(starting)...), Kind: KindLaunching, Label: "… starting", By: c.ID, Since: *c.Starting,
 		Action: Action{Verb: VerbWatch, Label: "watch " + c.ID, Target: c.ID}}
 	if len(starting) > 1 {
 		var ids []string
@@ -891,7 +975,7 @@ func startingHeadline(starting []Crew) Headline {
 // ownWorkHeadline is crew whose turn is held on the work they left
 // running (Crew.OwnWork): the agent's court, with what they wait on.
 func ownWorkHeadline(c Crew, work []Work) Headline {
-	h := Headline{Court: CourtAgent, Kind: KindOwnWork, Label: "⧗ background work", By: c.ID, Since: c.Pending.At,
+	h := Headline{Yield: agentYield(c.ID, time.Time{}), Path: crewPath(c.ID), Kind: KindOwnWork, Label: "⧗ background work", By: c.ID, Since: c.Pending.At,
 		Text:   c.ID + " is waiting on background work: " + WorkWhat(work),
 		Action: Action{Verb: VerbWatch, Label: "watch " + c.ID, Target: c.ID}}
 	if len(c.Pending.Running()) == 0 {
@@ -944,7 +1028,7 @@ func (s Snapshot) acceptHeadline() (Headline, bool) {
 		stage = fmt.Sprintf("%s %d", cur.Noun(), cur.N)
 		label = fmt.Sprintf("accept %s %d", cur.Noun(), cur.N)
 	}
-	return Headline{Court: CourtYou, Kind: KindAccept, Label: "✓ accept", By: reported.ID, Since: timeOr(reported.StatusAt, reported.Started),
+	return Headline{Yield: lookYou, Path: stagePath(cur, "accept"), Kind: KindAccept, Label: "✓ accept", By: reported.ID, Since: timeOr(reported.StatusAt, reported.Started),
 		Text:   fmt.Sprintf("%s reports %s done: %s. Accept?", reported.ID, stage, firstLine(reported.Note, 120)),
 		Action: Action{Verb: VerbAccept, Label: label}}, true
 }
@@ -956,7 +1040,7 @@ func concludeHeadline(c Conclusion) Headline {
 	if z := c.ZWords(); z != "" {
 		text += " (" + z + ")"
 	}
-	return Headline{Court: CourtYou, Kind: KindWrapUp, Label: "✓ wrap up", By: firstNonEmpty(c.By, "orchestrator"), Since: c.At,
+	return Headline{Yield: askYou, Path: routePath("z"), Kind: KindWrapUp, Label: "✓ wrap up", By: firstNonEmpty(c.By, "orchestrator"), Since: c.At,
 		Text:   text + c.came(),
 		Action: Action{Verb: VerbEnd, Label: "end as " + c.Ending.Words()}}
 }
@@ -970,7 +1054,7 @@ func endedHeadline(c Conclusion) Headline {
 	if len(c.To) > 0 {
 		text += " to " + strings.Join(c.To, ", ")
 	}
-	return Headline{Court: CourtYou, Kind: KindEnded, Label: c.Ending.Words(), By: firstNonEmpty(c.By, "you"), Since: c.At,
+	return Headline{Yield: askYou, Path: routePath("ended"), Kind: KindEnded, Label: c.Ending.Words(), By: firstNonEmpty(c.By, "you"), Since: c.At,
 		Text:   text + c.came(),
 		Action: Action{Verb: VerbArchive, Label: "archive"}}
 }
@@ -1014,23 +1098,35 @@ func (s Snapshot) stepWaitHeadline(st StageState) Headline {
 		if watch != nil && watch.Looked != nil {
 			looked = fmt.Sprintf("last checked %s ago: %s", Elapsed(s.now().Sub(*watch.Looked)), watch.Summary())
 		}
-		return Headline{Court: CourtOutside, Kind: KindWaitingOn, Label: "⧗ watching", By: by, Since: since,
+		return Headline{Yield: outsideYield(waitsOnWhom(*st.Step)), Path: stepPath(st.N, "watching"), Kind: KindWaitingOn, Label: "⧗ watching", By: by, Since: since,
 			Text:   fmt.Sprintf("Step %d %s: %s Watching (%s); %s", st.N, who, what, checkCommands(st.Step.Checks), looked),
 			Action: done}
 	}
 	if s.CapsulesLanded {
-		return Headline{Court: CourtYou, Kind: KindAccept, Label: "✓ accept", By: by, Since: since,
+		return Headline{Yield: askYou, Path: stepPath(st.N, "happened"), Kind: KindAccept, Label: "✓ accept", By: by, Since: since,
 			Text:   fmt.Sprintf("Step %d %s: %s All pull requests merged and all capsules landed: mark done if that was the wait", st.N, who, what),
 			Action: done}
 	}
 	if !since.IsZero() && s.now().Sub(since) >= StaleWait {
-		return Headline{Court: CourtYou, Kind: KindAccept, Label: "? happened", By: by, Since: since,
+		return Headline{Yield: askYou, Path: stepPath(st.N, "happened"), Kind: KindAccept, Label: "? happened", By: by, Since: since,
 			Text:   fmt.Sprintf("Step %d has waited %s%s: %s Not watched: has it happened? Mark done if so", st.N, waitedFor(s.now().Sub(since)), strings.TrimPrefix(who, "waits"), what),
 			Action: done}
 	}
-	return Headline{Court: CourtOutside, Kind: KindWaitingOn, Label: "⧗ waiting", By: by, Since: since,
+	return Headline{Yield: outsideYield(waitsOnWhom(*st.Step)), Path: stepPath(st.N, "waiting"), Kind: KindWaitingOn, Label: "⧗ waiting", By: by, Since: since,
 		Text:   fmt.Sprintf("Step %d %s: %s Not watched: mark done once it happens", st.N, who, what),
 		Action: done}
+}
+
+// waitsOnWhom is who a step that waits outside ws waits on, in a few
+// words: who its plan names, or CI.
+func waitsOnWhom(st Step) string {
+	switch {
+	case st.Whom != "":
+		return st.Whom
+	case st.Who == WhoCI:
+		return "CI"
+	}
+	return "someone outside"
 }
 
 // checkCommands is a step's checks that are commands, as a sentence names
@@ -1083,7 +1179,7 @@ func (s Snapshot) mergedHeadline(pr PRFacts) (Headline, bool) {
 	if len(st.Instances()) > 1 {
 		text = fmt.Sprintf("%s merged: step %d passes once all its pull requests have merged", pr.Ref, st.N)
 	}
-	return Headline{Court: CourtAgent, Kind: KindMovingOn, Label: "… moving on", By: "ws", Text: text,
+	return Headline{Yield: busyYield(time.Time{}), Path: stepPath(st.N, "merged"), Kind: KindMovingOn, Label: "… moving on", By: "ws", Text: text,
 		Action: Action{Label: "nothing to do"}}, true
 }
 
@@ -1113,46 +1209,46 @@ func sentenceOf(s string) string {
 
 // prHeadline is where an open PR stands.
 func prHeadline(pr PRFacts) Headline {
-	h := Headline{By: pr.Ref, Action: Action{Verb: VerbOpen, Label: "open " + pr.Ref, Target: pr.Ref, URL: pr.URL}}
+	h := Headline{Path: "capsule:" + pr.Capsule + "/pr", By: pr.Ref, Action: Action{Verb: VerbOpen, Label: "open " + pr.Ref, Target: pr.Ref, URL: pr.URL}}
 	switch {
 	case pr.Unasked:
 		// ws's, for the moment it takes: neither ready to merge (which
 		// no review and no checks would otherwise read as) nor a mission
 		// nobody's on.
-		h.Court, h.Kind, h.Label, h.By = CourtAgent, KindMovingOn, "… moving on", "ws"
+		h.Yield, h.Kind, h.Label, h.By = busyYield(time.Time{}), KindMovingOn, "… moving on", "ws"
 		h.Text = pr.Ref + " is open: asking GitHub for checks and review status"
 	case pr.Checks == "failure":
-		h.Court, h.Kind, h.Label = CourtYou, KindChecksFailing, "✗ checks"
+		h.Yield, h.Kind, h.Label = doYou, KindChecksFailing, "✗ checks"
 		h.Text = "Checks are failing on " + pr.Ref
 	case pr.Review == "CHANGES_REQUESTED":
-		h.Court, h.Kind, h.Label = CourtYou, KindChangesRequested, "✗ changes"
+		h.Yield, h.Kind, h.Label = doYou, KindChangesRequested, "✗ changes"
 		h.Text = pr.Ref + ": changes requested"
 	case pr.Conflict:
 		// Whatever its checks and review say, it can't be merged as it is.
-		h.Court, h.Kind, h.Label = CourtYou, KindConflict, "✗ conflict"
+		h.Yield, h.Kind, h.Label = doYou, KindConflict, "✗ conflict"
 		h.Text = pr.Ref + " has merge conflicts"
 	case pr.Checks == "pending":
-		h.Court, h.Kind, h.Label = CourtOutside, KindChecksRunning, "◌ checks"
+		h.Yield, h.Kind, h.Label = outsideYield("CI"), KindChecksRunning, "◌ checks"
 		h.Text = pr.Ref + "'s checks are running · nothing for you to do"
 	case pr.Review == "REVIEW_REQUIRED":
-		h.Court, h.Kind, h.Label = CourtOutside, KindAwaitingReview, "in review"
+		h.Yield, h.Kind, h.Label = outsideYield("reviewers"), KindAwaitingReview, "in review"
 		h.Text = pr.Ref + " is waiting for review · nothing for you to do"
 	case pr.Blocked && pr.Review != "APPROVED":
 		// GitHub's review decision can be empty while a ruleset wants a
 		// review; that it's blocked still says so. Being able to merge it
 		// anyway, as an admin, doesn't make it yours to.
-		h.Court, h.Kind, h.Label = CourtOutside, KindAwaitingReview, "in review"
+		h.Yield, h.Kind, h.Label = outsideYield("reviewers"), KindAwaitingReview, "in review"
 		h.Text = pr.Ref + " is waiting for a required review · nothing for you to do"
 	case pr.Blocked:
-		h.Court, h.Kind, h.Label = CourtOutside, KindWaitingOn, "⧗ held"
+		h.Yield, h.Kind, h.Label = outsideYield("branch rules"), KindWaitingOn, "⧗ held"
 		h.Text = pr.Ref + " is approved but held by branch rules: open to see why"
 	case pr.MergeUnknown:
 		// Nothing else holds it up, but it may turn out to conflict: it's
 		// not yours to merge until GitHub has said.
-		h.Court, h.Kind, h.Label = CourtOutside, KindWaitingOn, "⧗ waiting"
+		h.Yield, h.Kind, h.Label = outsideYield("GitHub"), KindWaitingOn, "⧗ waiting"
 		h.Text = pr.Ref + ": GitHub is checking for conflicts · nothing for you to do"
 	default:
-		h.Court, h.Kind, h.Label = CourtYou, KindMerge, "✓ merge"
+		h.Yield, h.Kind, h.Label = doYou, KindMerge, "✓ merge"
 		var why string
 		switch {
 		case pr.Review == "APPROVED" && pr.Checks == "success":
@@ -1208,7 +1304,7 @@ func landHeadline(d DirectFacts) Headline {
 	if d.Branch == "" {
 		d.Branch = "the default branch"
 	}
-	h := Headline{Court: CourtYou, Kind: KindLand, Label: "✓ land", By: d.Capsule,
+	h := Headline{Yield: doYou, Path: "capsule:" + d.Capsule + "/land", Kind: KindLand, Label: "✓ land", By: d.Capsule,
 		Action: Action{Verb: VerbLand, Label: "review and land " + d.Capsule, Target: d.Capsule}}
 	switch {
 	case d.Dirty:
@@ -1232,15 +1328,15 @@ func (s Snapshot) restingHeadline() Headline {
 		if landed := slices.ContainsFunc(m.Capsules, func(c Capsule) bool { return c.Landed != nil }); landed {
 			text = "Everything landed"
 		}
-		return Headline{Court: CourtYou, Kind: KindLanded, Label: "landed", Text: text + ": archive when ready",
+		return Headline{Yield: askYou, Path: routePath("landed"), Kind: KindLanded, Label: "landed", Text: text + ": archive when ready",
 			Action: Action{Verb: VerbArchive, Label: "archive"}}
 	case s.State == Parked:
-		return Headline{Court: CourtYou, Kind: KindParked, Label: "parked", Text: "Parked: nothing moves until unparked",
+		return Headline{Yield: askYou, Path: routePath("parked"), Kind: KindParked, Label: "parked", Text: "Parked: nothing moves until unparked",
 			Action: Action{Verb: VerbUnpark, Label: "unpark"}}
 	case s.State == Briefing && m.Plan != nil && !IsUnwrittenBrief(s.Brief, m.Title):
 		// Briefed and planned, and not confirmed: briefing it again would
 		// start over what's written.
-		return Headline{Court: CourtYou, Kind: KindToBrief, Label: "to confirm",
+		return Headline{Yield: lookYou, Path: routePath("briefing"), Kind: KindToBrief, Label: "to confirm",
 			Text:   "Brief and plan written: confirm to start",
 			Action: Action{Verb: VerbConfirm, Label: "confirm and start"}}
 	case s.State == Briefing:
@@ -1248,7 +1344,7 @@ func (s Snapshot) restingHeadline() Headline {
 		if r := firstLine(m.Request, 120); r != "" {
 			text += ": " + r
 		}
-		return Headline{Court: CourtYou, Kind: KindToBrief, Label: "to brief", Text: text,
+		return Headline{Yield: askYou, Path: routePath("briefing"), Kind: KindToBrief, Label: "to brief", Text: text,
 			Action: Action{Verb: VerbBrief, Label: "brief"}}
 	case s.yourStep() != nil:
 		// The plan's at a step of yours, and nothing's asking you of it
@@ -1261,7 +1357,7 @@ func (s Snapshot) restingHeadline() Headline {
 		action := Action{Verb: VerbAccept, Label: fmt.Sprintf("go on: pass step %d", st.N)}
 		if st.Step.WaitOnYou() {
 			// Something you do yourself, and nothing's asking you of it.
-			return Headline{Court: CourtYou, Kind: KindToDo, Label: "→ to do",
+			return Headline{Yield: doYou, Path: stepPath(st.N, "to-do"), Kind: KindToDo, Label: "→ to do",
 				Text:   fmt.Sprintf("Step %d is yours to do: %s Mark done when finished", st.N, sentenceOf(st.Plain())),
 				Action: Action{Verb: VerbAccept, Label: fmt.Sprintf("mark step %d done", st.N)}}
 		}
@@ -1275,21 +1371,21 @@ func (s Snapshot) restingHeadline() Headline {
 				action = Action{Verb: VerbTalk, Label: "open " + b.ID, Target: b.ID}
 			}
 		}
-		return Headline{Court: CourtYou, Kind: KindAccept, Label: "✓ yours", Text: text, Action: action}
+		return Headline{Yield: askYou, Path: stepPath(st.N, "yours"), Kind: KindAccept, Label: "✓ yours", Text: text, Action: action}
 	case s.atZ():
 		// Every step of the plan is passed, and nothing's suggested how it
 		// ends: ending it is a press, landed where its work has merged.
 		if s.CapsulesLanded {
-			return Headline{Court: CourtYou, Kind: KindWrapUp, Label: "✓ wrap up",
+			return Headline{Yield: askYou, Path: routePath("z"), Kind: KindWrapUp, Label: "✓ wrap up",
 				Text:   "All steps done and work merged",
 				Action: Action{Verb: VerbEnd, Label: "end as landed"}}
 		}
-		return Headline{Court: CourtYou, Kind: KindWrapUp, Label: "✓ wrap up",
+		return Headline{Yield: askYou, Path: routePath("z"), Kind: KindWrapUp, Label: "✓ wrap up",
 			Text:   "All steps done",
 			Action: Action{Verb: VerbEnd, Label: "end"}}
 	case s.State == Review:
 		// Every capsule has a PR, but GitHub wasn't asked how they stand.
-		return Headline{Court: CourtOutside, Kind: KindAwaitingReview, Label: "in review", Text: "PRs up, waiting for review and merge · nothing for you to do",
+		return Headline{Yield: outsideYield("reviewers"), Path: routePath("review"), Kind: KindAwaitingReview, Label: "in review", Text: "PRs up, waiting for review and merge · nothing for you to do",
 			Action: Action{Label: "nothing to do"}}
 	case s.checksUnmet() != nil:
 		return *s.checksUnmet()
@@ -1298,7 +1394,7 @@ func (s Snapshot) restingHeadline() Headline {
 		if st, ok := s.currentStep(); ok && st.Held() {
 			text = fmt.Sprintf("Ready: step %d waits for your call, as it %s", st.N, st.HeldWhy())
 		}
-		return Headline{Court: CourtYou, Kind: KindReady, Label: "ready", Text: text,
+		return Headline{Yield: askYou, Path: routePath("ready"), Kind: KindReady, Label: "ready", Text: text,
 			Action: Action{Verb: VerbLaunch, Label: "launch crew"}}
 	}
 	text := "Nobody working"
@@ -1315,7 +1411,7 @@ func (s Snapshot) restingHeadline() Headline {
 			}
 		}
 	}
-	h := Headline{Court: CourtYou, Kind: KindStalled, Label: "idle", Text: text,
+	h := Headline{Yield: askYou, Path: routePath("stalled"), Kind: KindStalled, Label: "idle", Text: text,
 		Action: Action{Verb: VerbLaunch, Label: "launch crew"}}
 	running := func(id string) bool {
 		return slices.ContainsFunc(m.Crew, func(c Crew) bool { return c.ID == id && s.running(c) })
@@ -1446,7 +1542,7 @@ func (s Snapshot) checksUnmet() *Headline {
 	if !ok {
 		return nil
 	}
-	return &Headline{Court: CourtYou, Kind: KindAccept, Label: "✓ yours", By: "ws", Since: round.At,
+	return &Headline{Yield: askYou, Path: stepPath(st.N, "checks"), Kind: KindAccept, Label: "✓ yours", By: "ws", Since: round.At,
 		Text: fmt.Sprintf("Step %d's checks, round %d: %s. Pass as is, or resume %s to fix the rest",
 			st.N, round.N, round.Summary(), round.Crew),
 		Action: Action{Verb: VerbAccept, Label: fmt.Sprintf("pass step %d as is", st.N)}}
@@ -1507,7 +1603,7 @@ func stepReviewHeadline(s Snapshot, n int, text, task, by string, since time.Tim
 	case len(named) > 1:
 		label = fmt.Sprintf("review step %d's work", n)
 	}
-	return Headline{Court: CourtYou, Kind: KindStepReview, Label: "✓ review", By: by, Since: since, Text: text,
+	return Headline{Yield: lookYou, Path: stepPath(n, "review"), Kind: KindStepReview, Label: "✓ review", By: by, Since: since, Text: text,
 		Action: Action{Verb: VerbReviewStep, Label: label, Target: task, Look: looks}}
 }
 
