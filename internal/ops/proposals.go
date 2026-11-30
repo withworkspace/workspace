@@ -120,9 +120,34 @@ func (w *Workspace) settleProposalAt(store conversation.Store, id string, n int,
 	if p.State != conversation.ProposalOpen {
 		return "", store.Slug, fmt.Errorf("proposal %d in %s is already %s", n, id, p.State)
 	}
+	briefing := w.toBrief(store, store.Slug)
 	said, slug, err := w.settle(store, c, p, accept, edits)
-	w.tellAgent(store, slug, id, n, edits)
+	w.tellAgent(store, slug, id, n, edits, err == nil && briefing && w.goingAhead(store, slug))
 	return said, slug, err
+}
+
+// toBrief is whether a mission's conversations are briefing it: the
+// mission is still to brief.
+func (w *Workspace) toBrief(store conversation.Store, slug string) bool {
+	if store.Workspace() {
+		return false
+	}
+	m, err := w.Missions.Load(slug)
+	return err == nil && m.ToBrief()
+}
+
+// goingAhead is whether a mission that was to brief has had its go-ahead:
+// planned, and confirmed, or being set up to start (SetUpBehind). From
+// there it's crew's, and the briefing agent has nothing to say about it.
+func (w *Workspace) goingAhead(store conversation.Store, slug string) bool {
+	if store.Workspace() {
+		return false
+	}
+	m, err := w.Missions.Load(slug)
+	if err != nil || m.Plan == nil {
+		return false
+	}
+	return !m.ToBrief() || (m.SettingUp != nil && m.SettingUp.Start)
 }
 
 // settle accepts or declines an open proposal, saying what it did and the

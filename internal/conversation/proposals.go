@@ -383,7 +383,8 @@ func (t Turn) OriginProposal() int {
 // (state), wakes the conversation's agent to answer at once. Declining
 // anything does: a decline is feedback, usually, for it to take in.
 // Accepting a brief or a plan does: what comes of it is the agent's to
-// say. Accepting anything else (a mission, a decision, a document, crew, a
+// say, unless accepting it was a mission's go-ahead (ops.tellAgent).
+// Accepting anything else (a mission, a decision, a document, crew, a
 // replan, which the planner takes up, a review comment, an artifact) is
 // done with, and needs nothing of it: the turn written for it is quiet,
 // and read on the agent's next turn.
