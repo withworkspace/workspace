@@ -4,7 +4,8 @@ import type { Tone } from "../ui/tone";
 // What the Lessons page says of a lesson, and how it groups them: worked
 // out of what ws answered (internal/lessons), for the parts to draw.
 
-// recommendedAt is how many crew make a lesson a recommendation, and
+// recommendedAt is how many missions' crew make a lesson a recommendation
+// (crew in one mission read each other's handoffs), and
 // quietDays how long nobody running into one makes it quiet: as
 // internal/lessons has them (Recommended, QuietAfter).
 export const recommendedAt = 2;
@@ -35,8 +36,8 @@ export function seenWords(l: Pick<Lesson, "crew" | "missions">): string {
   return `${l.crew} crew in ${l.missions} mission${l.missions === 1 ? "" : "s"}`;
 }
 
-export function isRecommended(l: Pick<Lesson, "crew">): boolean {
-  return l.crew >= recommendedAt;
+export function isRecommended(l: Pick<Lesson, "missions">): boolean {
+  return l.missions >= recommendedAt;
 }
 
 export function isQuiet(l: Pick<Lesson, "lastSeen">, now: number): boolean {
@@ -47,15 +48,15 @@ export type LessonGroupId = "recommended" | "notes" | "quiet" | "settled";
 
 export type LessonGroup = { id: LessonGroupId; title: string; lessons: Lesson[] };
 
-// lessonGroups puts the open ones first, two crew or more apart from those
-// one crew ran into, then those nobody's run into lately (fixed, maybe,
+// lessonGroups puts the open ones first, crew in two missions or more apart
+// from those one mission's crew ran into, then those nobody's run into lately (fixed, maybe,
 // without anyone saying so), then those fixed or dismissed. Within each,
-// as ws sent them (the most crew, then the latest). Empty ones are left
+// as ws sent them (the most missions, then crew, then the latest). Empty ones are left
 // out.
 export function lessonGroups(list: Lesson[], now: number): LessonGroup[] {
   const groups: LessonGroup[] = [
     { id: "recommended", title: "Recommended", lessons: [] },
-    { id: "notes", title: "Seen once", lessons: [] },
+    { id: "notes", title: "Seen in one mission", lessons: [] },
     { id: "quiet", title: "Not seen lately", lessons: [] },
     { id: "settled", title: "Fixed and dismissed", lessons: [] },
   ];

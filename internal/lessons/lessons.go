@@ -11,7 +11,9 @@
 // out from Learned; one kept from before that was asked for is read whole.
 // The daemon reads each handoff once (ops.ReadLessons), and an agent says
 // which known lesson each thing is, or what a new one would fix. A lesson
-// two crew have run into is a recommendation: one is only a note.
+// crew in two missions have run into is a recommendation: one mission's is
+// only a note, however many of its crew said it, since each reads the last
+// one's handoff and may only be saying it again.
 package lessons
 
 import (
@@ -88,8 +90,10 @@ const (
 	Dismissed = "dismissed" // nothing to do: kept so it's known, never raised again
 )
 
-// Recommended is how many crew have to have run into a lesson for it to be
-// a recommendation, not a note.
+// Recommended is how many missions' crew have to have run into a lesson for
+// it to be a recommendation, not a note. Missions, not crew: crew in one
+// mission read the handoffs before theirs, so a second saying it may be an
+// echo of the first, not a second finding.
 const Recommended = 2
 
 // QuietAfter is how long a lesson nobody's run into is quiet for: fixed,
@@ -128,9 +132,9 @@ type Sighting struct {
 	At      time.Time `json:"at"`
 }
 
-// IsRecommended is whether enough crew have run into it to say what to
-// change, not only note it.
-func (l Lesson) IsRecommended() bool { return l.Crew >= Recommended }
+// IsRecommended is whether crew in enough missions have run into it to say
+// what to change, not only note it.
+func (l Lesson) IsRecommended() bool { return l.Missions >= Recommended }
 
 // Quiet is whether nobody's run into it for a while, at now.
 func (l Lesson) Quiet(now time.Time) bool { return now.Sub(l.LastSeen) > QuietAfter }
@@ -321,7 +325,7 @@ func Keep(root string, r Read, found []Found) ([]Change, error) {
 	var touched []int64
 	news := map[int64]bool{}
 	agains := map[int64]bool{}
-	before := map[int64]int{}
+	before := map[int64]int{} // each known lesson's missions before this read
 	err = db.Write(context.Background(), func(tx *store.Tx) error {
 		known, err := all(tx)
 		if err != nil {
@@ -358,7 +362,7 @@ func Keep(root string, r Read, found []Found) ([]Change, error) {
 				l = Lesson{ID: id, State: Open}
 				byID[id] = l
 			} else if _, seen := before[id]; !seen {
-				before[id] = l.Crew
+				before[id] = l.Missions
 			}
 			res, err := tx.Exec(`INSERT OR IGNORE INTO lesson_sightings (lesson, mission, crew, repo, said, at) VALUES (?, ?, ?, ?, ?, ?)`,
 				id, r.Mission, r.Crew, r.Repo, f.Said, handed)

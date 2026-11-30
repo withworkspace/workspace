@@ -32,9 +32,10 @@ instructions, or something only you can do.
 
 The daemon reads each crew's handoff once, a few every five minutes, with
 the [lessons] agent (one turn, no tools, on a small model). Handoffs from
-before Environment was asked for are read whole. One that two crew have
-run into is a recommendation, and you're told of it; one only one crew has
-is a note.
+before Environment was asked for are read whole. One that crew in two
+missions have run into is a recommendation, and you're told of it; one
+only one mission's crew have is a note, however many of them (each reads
+the last one's handoff, so may only be saying it again).
 
   ws lessons                 the open ones: recommendations, then notes
   ws lessons --all           fixed and dismissed ones too
@@ -102,7 +103,7 @@ func listLessons(all, asJSON bool) error {
 	for _, l := range shown {
 		if !l.IsRecommended() && !notes {
 			notes = true
-			fmt.Fprintln(ui.Stdout, ui.Dim.Render("Seen once"))
+			fmt.Fprintln(ui.Stdout, ui.Dim.Render("Seen in one mission"))
 		}
 		printLessonLine(l)
 	}

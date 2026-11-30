@@ -80,12 +80,12 @@ const tz = lesson(3, {
   change: "Set `TZ=UTC` in the `test` recipe in the justfile, or make `TestDueDates` set the zone itself.",
   why: "TestDueDates reads the machine's zone.",
   crew: 2,
-  missions: 1,
+  missions: 2,
   again: ago(8),
   stateAt: ago(8),
   seen: [
     { mission: "late-fee-reminders", crew: "c3", repo: "api", said: "TestDueDates failed until `TZ=UTC just test`.", at: ago(8) },
-    { mission: "late-fee-reminders", crew: "c1", repo: "api", said: "Due dates are a day out unless TZ=UTC.", at: ago(24 * 5) },
+    { mission: "tax-rounding", crew: "c2", repo: "api", said: "Due dates are a day out unless TZ=UTC.", at: ago(24 * 5) },
   ],
 });
 
@@ -187,7 +187,7 @@ export const Nothing: StoryObj = {
     <LessonsFrame>
       <PageHead title="Lessons" />
       <Empty icon="tool" title="No lessons yet">
-        Each crew notes what got in its way under Environment in its handoff. When two crew run into the same thing, it
+        Each crew notes what got in its way under Environment in its handoff. When crew in two missions run into the same thing, it
         shows here with what would fix it.
       </Empty>
       <LessonsFoot>{readingWords({ on: false, read: 0, failed: 0, waiting: 3 })}</LessonsFoot>

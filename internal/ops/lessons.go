@@ -30,7 +30,8 @@ import (
 // which each thing is, or what a new one would fix. A handoff whose
 // Environment says nothing is read with no agent.
 //
-// A lesson becoming a recommendation (a second crew running into it) is a
+// A lesson becoming a recommendation (crew in a second mission running into
+// it) is a
 // notification. You act on one from the Lessons page or ws lessons: make
 // a mission of it, mark it fixed (crew running into it again open it
 // again), or dismiss it.
@@ -224,7 +225,7 @@ const LessonRecommended = "lesson.recommended"
 func (w *Workspace) tellOfLesson(l lessons.Lesson) {
 	_, _ = notification.Add(w.Root(), notification.Notification{
 		Source: notification.SourceLessons, Kind: LessonRecommended, Refs: []string{LessonRef(l.ID)}, By: events.ByWS,
-		Text: fmt.Sprintf("%d crew ran into it: %s", l.Crew, l.Title),
+		Text: fmt.Sprintf("Crew in %d missions ran into it: %s", l.Missions, l.Title),
 	})
 }
 
@@ -250,8 +251,8 @@ type LessonsInfo struct {
 	Waiting int `json:"waiting"`
 }
 
-// Lessons is every lesson, recommendations first (the most crew), then
-// notes, each by when crew last ran into it.
+// Lessons is every lesson, recommendations first (the most missions, then
+// crew), then notes, each by when crew last ran into it.
 func (w *Workspace) Lessons() (LessonsInfo, error) {
 	list, err := lessons.All(w.Root())
 	if err != nil {
@@ -263,6 +264,9 @@ func (w *Workspace) Lessons() (LessonsInfo, error) {
 				return -1
 			}
 			return 1
+		}
+		if a.Missions != b.Missions {
+			return b.Missions - a.Missions
 		}
 		if a.Crew != b.Crew {
 			return b.Crew - a.Crew
