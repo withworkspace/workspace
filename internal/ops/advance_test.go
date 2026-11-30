@@ -432,3 +432,28 @@ func TestRestarted(t *testing.T) {
 		t.Errorf("a parked mission's step = %+v", p)
 	}
 }
+
+// A pull request ws opened, of which GitHub has said nothing yet, is being
+// asked after; once GitHub's said it needs neither a review nor checks,
+// it's ready to merge, though what's seen of it reads the same.
+func TestAdvance_APullRequestThatNeedsNothingIsReady(t *testing.T) {
+	w, _, _ := prFixture(t)
+	// As ws leaves it having opened one: seen with its number alone, and
+	// the step told it's opened.
+	opening := mission.StepPhase{Name: mission.PRStepOpening, Yield: mission.Yield{Kind: mission.YieldBusy, Who: "ws"}}
+	if err := w.Missions.AtStep("cache", 1, []string{"frontend/one"}, func(*mission.Mission, mission.StageState) (*mission.StepPhase, error) { return &opening, nil }); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := w.Missions.SeePR("cache", "frontend/one", mission.SeenPR{Number: 5}); err != nil {
+		t.Fatal(err)
+	}
+	w.tell("cache", mission.StepEvent{Kind: mission.StepPROpened}, AsWS)
+	if p := phaseOf(t, w, 1); p.Name != mission.PRStepAsking || p.Yield.Kind != mission.YieldBusy {
+		t.Fatalf("opened, and GitHub not asked = %+v", p)
+	}
+	watchPR(t, w, github.PR{State: "OPEN"})
+	if p := phaseOf(t, w, 1); p.Name != mission.PRStepReady || p.Yield.Kind != mission.YieldDo {
+		t.Errorf("asked, and it needs nothing = %+v", p)
+	}
+	at(t, w, 1, mission.PRStepReady)
+}

@@ -19,10 +19,12 @@ const (
 	HeldYours    = "yours"
 )
 
-// heldRests is whose call a held step is: the orchestrator's while its
-// run's under way, else yours.
+// heldRests is whose call a held step is: yours once you've been asked
+// to make it; else the orchestrator's while its run's under way; else
+// yours.
 func heldRests(c StepCtx) StepPhase {
-	if r := c.M.Orchestrating; r != nil && c.Now.Before(r.Until) {
+	_, asked := c.M.StepTask(c.Step.N)
+	if r := c.M.Orchestrating; !asked && r != nil && c.Now.Before(r.Until) {
 		return StepPhase{Name: HeldDeciding, Yield: agentYield(RoleOrchestrator, r.Until)}
 	}
 	return StepPhase{Name: HeldYours, Yield: askYou}

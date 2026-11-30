@@ -20,6 +20,53 @@ func machineKeepsTheRule(t *testing.T, name string, s Snapshot) {
 			t.Errorf("%s: a problem with nothing said: %+v", name, p)
 		}
 	}
+	adoptedAgrees(t, name, s)
+}
+
+// adoptedAgrees checks that the phase a step's kind would adopt, for a
+// mission at a step of a plan that's begun, puts it in the court its
+// headline does: what a step keeps and what's shown of it are worked out
+// apart, and every situation the court's tests know is held to their
+// agreeing.
+func adoptedAgrees(t *testing.T, name string, s Snapshot) {
+	t.Helper()
+	if s.M.Plan == nil || s.State == Parked || s.State == Archived || s.State.Ended() || s.State == Briefing {
+		return
+	}
+	states, _ := s.M.StageProgress(s.Brief)
+	st, ok := CurrentStage(states)
+	if !ok || st.Step == nil || st.Record == nil || st.Record.Phase != nil {
+		return
+	}
+	kind, ok := KindFor(st)
+	if !ok {
+		t.Errorf("%s: step %d (%s) isn't a machine", name, st.N, st.Step.Type)
+		return
+	}
+	p := kind.Adopt(StepCtx{M: s.M, Step: st, Now: s.now(), Capsules: st.CapsulesIn(s.M)})
+	if p.Name == "" || p.Yield.Kind == "" {
+		t.Errorf("%s: step %d adopted with no phase or yield: %+v", name, st.N, p)
+	}
+	p.Epoch = 1
+	r := recordFor(s.M, s.M.Plan.Stages(), st.Stage)
+	r.Phase = &p
+	defer func() { r.Phase = nil }()
+	mc := MachineOf(s)
+	for _, pr := range mc.Problems {
+		if pr.Kind == ProblemDrift {
+			t.Errorf("%s: %s (lead headline: %s)", name, pr.Text, Resolve(s)[0].Text)
+		}
+	}
+	// Kept as an agent's or ws's turn, the step's own headline, where it
+	// has one, is in the agents' court too. (What's reported at runtime
+	// lets these be: a turn that's just ended reads so for a moment.)
+	if k := p.Yield.Kind; k == YieldAgent || k == YieldBusy {
+		for _, h := range s.Headlines() {
+			if n, ok := StepOfPath(h.Path); ok && n == st.N && h.Court != CourtAgent && !strings.HasSuffix(h.Path, "/queued") {
+				t.Errorf("%s: step %d is kept as %s (%s), and its headline %s is in court %q: %s", name, st.N, p.Name, k, h.Kind, h.Court, h.Text)
+			}
+		}
+	}
 }
 
 const machinePlan = "## Z\n- Done.\n## Stops early\n- None.\n## Steps\n1. Work: find it.\n   - in: `api`\n2. Decide: is it the cause?\n3. Work: fix it.\n   - in: `api`\n"

@@ -141,20 +141,36 @@ func crewInFlight(p StepPhase) bool {
 // answering, and not handed back. "" for none.
 func crewOn(m *Mission) string {
 	for _, c := range m.Crew {
-		if c.Role == "" && c.Ended == nil && !c.HandedBack(m) {
+		if c.Role == "" && c.onIt(m) {
 			return c.ID
 		}
 	}
 	return ""
 }
 
+// onIt reports whether crew are on the mission's work now, as its record
+// has them: their session's open, and they haven't handed back. Crew
+// who've reported done and are at it again since (you're talking to them,
+// or they're in a turn begun after it) are on it: what they're doing now
+// isn't in what they handed back. It's what the court shows of them too
+// (Snapshot.Crew), but for what only a viewer of their terminals knows.
+func (c Crew) onIt(m *Mission) bool {
+	return c.Ended == nil && !(c.HandedBack(m) && !c.Conversing && !c.InTurnSinceDone())
+}
+
 // crewRests is where a step crew do is, as the mission's record puts it,
-// the most telling of what's so: a done of its crew's not checked yet,
-// ws starting crew, crew on it, the orchestrator's run under way,
-// something asked of you at it, crew queued, a question beside it, a
-// wait outside; or nobody on it at all.
+// the most pressing of what's so, as its headlines are ordered: something
+// asked of you at it, a done of its crew's not checked yet, ws starting
+// crew, crew on it, the orchestrator's run under way, crew queued, a
+// question beside it, a wait outside; or nobody on it at all.
 func crewRests(c StepCtx) StepPhase {
 	m := c.M
+	if _, asked := m.StepTask(c.Step.N); asked {
+		// What ws asked you at it comes first, whoever else is at it:
+		// its time ran out while its crew work, its checks came round
+		// unmet. It's yours, as its headline is.
+		return crewPhase(CrewStepYours, "", time.Time{})
+	}
 	if st, _, ok := m.UncheckedDone(""); ok && st.N == c.Step.N {
 		who, until := "", time.Time{}
 		if k := m.Checking; k != nil && k.Step == c.Step.N {
@@ -174,9 +190,7 @@ func crewRests(c StepCtx) StepPhase {
 	if r := m.Orchestrating; r != nil && c.Now.Before(r.Until) {
 		return crewPhase(CrewStepDeciding, "", r.Until)
 	}
-	switch _, asked := m.StepTask(c.Step.N); {
-	case asked:
-		return crewPhase(CrewStepYours, "", time.Time{})
+	switch {
 	case m.Dispatch != nil:
 		return crewPhase(CrewStepQueued, "", time.Time{})
 	case m.Asking() != nil:

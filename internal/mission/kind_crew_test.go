@@ -100,8 +100,11 @@ func TestCrewKind_Rests(t *testing.T) {
 			m.Orchestrating = &OrchestratorRun{Since: crewNow.Add(-time.Hour), Until: crewNow.Add(-time.Minute)}
 		}, CrewStepIdle, YieldAsk, ""},
 		{"crew on it", nil, CrewStepWorking, YieldAgent, "c1"},
-		{"crew on it, whatever's asked", func(m *Mission) {
-			m.Tasks = []Task{{N: 1, Kind: TaskYours, Verb: TaskChecks, Step: 2}}
+		{"asked of you at it, though its crew work on (its time ran out)", func(m *Mission) {
+			m.Tasks = []Task{{N: 1, Kind: TaskYours, Verb: TaskTime, Step: 2}}
+		}, CrewStepYours, YieldAsk, ""},
+		{"a question beside it, its crew working", func(m *Mission) {
+			m.Tasks = []Task{{N: 1, Kind: TaskYours, Verb: TaskAnswer, Text: "Retry?", By: "orchestrator"}}
 		}, CrewStepWorking, YieldAgent, "c1"},
 		{"its crew handed back, and asked of you at it", func(m *Mission) {
 			m.Crew[0].Status = CrewDone

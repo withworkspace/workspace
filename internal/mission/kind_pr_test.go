@@ -14,6 +14,8 @@ func TestPRStandOf(t *testing.T) {
 		want string
 	}{
 		{"nothing seen of it yet", SeenPR{Number: 5}, PRStepAsking},
+		{"asked, and it needs neither a review nor checks", SeenPR{Number: 5, Asked: true}, PRStepReady},
+		{"asked, and it's still a draft waiting on nothing", SeenPR{Number: 5, Asked: true, Draft: true}, PRStepReady},
 		{"checks failing", SeenPR{Number: 5, Checks: "failure", Review: "APPROVED"}, PRStepRed},
 		{"changes asked", SeenPR{Number: 5, Checks: "success", Review: "CHANGES_REQUESTED"}, PRStepRed},
 		{"a conflict, whatever else", SeenPR{Number: 5, Checks: "success", Review: "APPROVED", Conflict: true}, PRStepRed},

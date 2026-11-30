@@ -48,9 +48,9 @@ var (
 // its checks or a review (open), or ready to merge.
 func PRStandOf(p SeenPR) string {
 	switch {
-	case p.Review == "" && p.Checks == "" && !p.Conflict && !p.Blocked:
-		// Nothing seen of how it stands. One that needs neither a review
-		// nor checks reads so too: it's ready once GitHub's been asked.
+	case !p.Asked && p.Review == "" && p.Checks == "" && !p.Conflict && !p.Blocked:
+		// Opened by ws, and GitHub hasn't said how it stands since. Once
+		// it has, one with no review and no checks needs neither: ready.
 		return PRStepAsking
 	case p.Checks == "failure", p.Review == "CHANGES_REQUESTED", p.Conflict:
 		return PRStepRed
@@ -81,45 +81,52 @@ func prPhase(name, who string, now time.Time) StepPhase {
 }
 
 // prRests is where an Open Pull Request step rests, as the mission's
-// record puts it: asked of you, being written, crew at work in one of its
-// capsules, or as its pull request was last seen (PRStandOf), the most
-// pressing of several. With none of those, nothing's open and nothing
-// says why: it's yours.
+// record puts it: asked of you, or where its capsules' pull requests
+// stand, the most pressing of several. With none of those, nothing's
+// open and nothing says why: it's yours.
 func prRests(c StepCtx) StepPhase {
 	m, n := c.M, c.Step.N
-	if _, asked := m.StepTask(n); asked {
+	if _, asked := m.StepTask(n); asked || m.Dispatch != nil {
+		// Asked of you at it, or crew queued for you to launch (to put
+		// right what's red): yours.
 		return prPhase(PRStepYours, "", c.Now)
 	}
-	for _, p := range m.WritingPRs {
-		if p.Step == n {
-			return prPhase(PRStepWriting, "", p.Since)
+	// Each of its capsules is somewhere: crew at work in it (who have
+	// its pull request in hand, whatever GitHub says of it), its pull
+	// request being written, or open, as it was last seen. The step is
+	// where the most pressing of them is, as its headlines are ordered:
+	// what's yours, then what's an agent's or ws's, then what's outside.
+	rank := map[string]int{PRStepRed: 1, PRStepReady: 2, PRStepWriting: 3, PRStepCrew: 4, PRStepAsking: 5, PRStepOpen: 6}
+	best, who, since := "", "", c.Now
+	take := func(stand, by string, at time.Time) {
+		if best == "" || rank[stand] < rank[best] {
+			best, who, since = stand, by, at
 		}
 	}
-	in := func(capsule string) bool {
-		for _, at := range c.Capsules {
-			if at == capsule {
-				return true
+	for _, at := range c.Capsules {
+		crew := ""
+		for _, cr := range m.Crew {
+			if cr.Capsule == at && cr.Role == "" && cr.onIt(m) {
+				crew = cr.ID
 			}
 		}
-		return false
-	}
-	for _, cr := range m.Crew {
-		if in(cr.Capsule) && cr.Role == "" && cr.Ended == nil && !cr.HandedBack(m) {
-			return prPhase(PRStepCrew, cr.ID, c.Now)
-		}
-	}
-	rank := map[string]int{PRStepRed: 1, PRStepReady: 2, PRStepAsking: 3, PRStepOpen: 4}
-	stand := ""
-	for _, capsule := range m.Capsules {
-		seen := capsule.SeenPR
-		if !in(capsule.Repo+"/"+capsule.Name) || seen == nil || seen.Number == 0 || seen.Merged || seen.Closed {
+		if crew != "" {
+			take(PRStepCrew, crew, c.Now)
 			continue
 		}
-		if at := PRStandOf(*seen); stand == "" || rank[at] < rank[stand] {
-			stand = at
+		if p, writing := m.WritingPR(at); writing && p.Step == n {
+			take(PRStepWriting, "", p.Since)
+			continue
+		}
+		for _, capsule := range m.Capsules {
+			seen := capsule.SeenPR
+			if capsule.Repo+"/"+capsule.Name != at || seen == nil || seen.Number == 0 || seen.Merged || seen.Closed {
+				continue
+			}
+			take(PRStandOf(*seen), "", c.Now)
 		}
 	}
-	return prPhase(stand, "", c.Now)
+	return prPhase(best, who, since)
 }
 
 func (prKind) Enter(c StepCtx) Next {

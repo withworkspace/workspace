@@ -171,7 +171,7 @@ func buildMissionViews(g capsuleGit, ws *workspace.Workspace, prs PRIndex, missi
 					Capsule: c.Repo + "/" + c.Name, Ref: fmt.Sprintf("%s#%d", c.Repo, seen.Number),
 					Review: seen.Review, Checks: seen.Checks, Conflict: seen.Conflict, Blocked: seen.Blocked,
 					// Nothing seen of how it stands: it's only been opened.
-					Unasked: seen.Review == "" && seen.Checks == "" && !seen.Conflict && !seen.Blocked,
+					Unasked: !seen.Asked && seen.Review == "" && seen.Checks == "" && !seen.Conflict && !seen.Blocked,
 				}
 				if web := ws.RemoteOf(c.Repo).URL(); web != "" {
 					cv.LastSeen.URL = fmt.Sprintf("%s/pull/%d", web, seen.Number)

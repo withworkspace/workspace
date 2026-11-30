@@ -136,7 +136,11 @@ func MachineOf(s Snapshot) Machine {
 		m.Kept = st.Phase()
 	}
 	if p := m.Kept; p != nil {
+		// Compared where the route's phase is the step's own headline:
+		// held by crew beside it, or a question, the step is where it
+		// was, and the mission's shown by what's more pressing.
 		at, on := StepOfPath(m.Route.Path)
+		on = on && route >= 0 && OnRoute(hs[route].Path)
 		switch {
 		case p.Yield.Kind == YieldBusy || p.Yield.Kind == YieldAgent:
 			// A turn of ws's or an agent's: what's raised meanwhile isn't
