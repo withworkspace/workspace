@@ -379,19 +379,33 @@ func TestStepFailed_SaysSo(t *testing.T) {
 // the phase their kind adopts kept from then, and what went with the
 // daemon before is recovered from.
 func TestRestarted(t *testing.T) {
-	// A Work step, its crew at it, reached before phases were kept.
+	// A Work step its crew were put on by hand, never reached by ws: its
+	// phase is kept from the write that put them there, and a daemon
+	// starting leaves it where it is.
 	w, _, _ := workFixture(t, "")
-	if stepOf(t, w, 1).Phase() != nil {
-		t.Fatal("the fixture's step keeps a phase already")
-	}
-	w.Restarted()
-	if p := phaseOf(t, w, 1); p.Name != mission.CrewStepWorking || p.Yield.Who != "c1" || p.Epoch != 1 {
-		t.Errorf("adopted = %+v", p)
+	was := phaseOf(t, w, 1)
+	if was.Name != mission.CrewStepWorking || was.Yield.Who != "c1" {
+		t.Fatalf("crew put on it by hand = %+v", was)
 	}
 	at(t, w, 1, mission.CrewStepWorking)
-	w.Restarted() // and again: it's where it was
-	if p := phaseOf(t, w, 1); p.Epoch != 1 {
-		t.Errorf("a second start = %+v", p)
+	w.Restarted()
+	if p := phaseOf(t, w, 1); p.Epoch != was.Epoch {
+		t.Errorf("a daemon starting = %+v, was %+v", p, was)
+	}
+	// One reached before phases were kept, and not written since, is
+	// adopted as the daemon starts.
+	if err := w.Missions.AtStep("cache", 1, nil, func(m *mission.Mission, _ mission.StageState) (*mission.StepPhase, error) {
+		m.Stages[0].Phase = nil
+		return nil, nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if stepOf(t, w, 1).Phase() != nil {
+		t.Fatal("couldn't make a step with no phase kept")
+	}
+	w.Restarted()
+	if p := phaseOf(t, w, 1); p.Name != mission.CrewStepWorking || p.Epoch != 1 {
+		t.Errorf("adopted as the daemon started = %+v", p)
 	}
 
 	// A look begun as you marked a Wait done went with the daemon before:
@@ -412,9 +426,9 @@ func TestRestarted(t *testing.T) {
 	if _, err := w.Missions.Update("cache", func(m *mission.Mission) error { m.State = mission.Parked; return nil }); err != nil {
 		t.Fatal(err)
 	}
-	was := phaseOf(t, w, 2)
+	parked := phaseOf(t, w, 2)
 	w.Restarted()
-	if p := phaseOf(t, w, 2); p.Epoch != was.Epoch {
+	if p := phaseOf(t, w, 2); p.Epoch != parked.Epoch {
 		t.Errorf("a parked mission's step = %+v", p)
 	}
 }

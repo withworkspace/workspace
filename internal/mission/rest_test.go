@@ -121,3 +121,21 @@ func TestStageState_CapsulesIn(t *testing.T) {
 		t.Errorf("its only capsule: %v", got)
 	}
 }
+
+// A step that's begun with no phase kept (crew started on it by hand, or
+// it was reached before phases were kept) is adopted by its kind in the
+// next write of the mission's record.
+func TestStore_AdoptsAStepThatsBegun(t *testing.T) {
+	s := owned(t)
+	m, _ := s.Create("Cache")
+	if err := s.WritePlan(m.Slug, checkedPlan); err != nil {
+		t.Fatal(err)
+	}
+	s.StartCrew(m.Slug, "shell", "")
+	if _, err := s.JoinStage(m.Slug, "c1", 1); err != nil {
+		t.Fatal(err)
+	}
+	if p := keptPhase(t, s, m.Slug, 1); p.Name != CrewStepWorking || p.Yield.Who != "c1" || p.Epoch != 1 || p.Since.IsZero() {
+		t.Errorf("crew joined it = %+v", p)
+	}
+}

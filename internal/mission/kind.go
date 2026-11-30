@@ -379,18 +379,33 @@ func (s Store) AtStep(slug string, n int, in []string, decide func(m *Mission, s
 // nothing that changes what a step rests on (crew started or gone, a
 // task asked or answered, a pull request seen to stand differently) can
 // leave its phase behind, whoever wrote it. A step in the middle of
-// something stays there: only what that waits on moves it.
+// something stays there: only what that waits on moves it. A step of any
+// kind that's begun with no phase kept (crew started on it by hand, or
+// reached before phases were kept) is adopted here, as its record shows.
 func (m *Mission) rest(at time.Time) {
 	if m.Plan == nil {
 		return
 	}
 	states, _ := m.StageProgress("")
 	st, ok := CurrentStage(states)
-	if !ok || st.Step == nil || st.Record == nil || st.Record.Phase == nil {
+	if !ok || st.Step == nil || st.Record == nil {
 		return
 	}
 	kind, ok := KindFor(st)
 	if !ok {
+		return
+	}
+	c := StepCtx{M: m, Step: st, Now: at, Capsules: st.CapsulesIn(m)}
+	if st.Record.Phase == nil {
+		// Begun (crew joined it, it was reached before phases were
+		// kept), with no phase kept: its kind adopts it as its record
+		// shows, and that's kept from now.
+		p := kind.Adopt(c)
+		p.Epoch = 1
+		if p.Since.IsZero() {
+			p.Since = at
+		}
+		recordFor(m, m.Plan.Stages(), st.Stage).Phase = &p
 		return
 	}
 	switch kind.(type) {
@@ -398,7 +413,7 @@ func (m *Mission) rest(at time.Time) {
 	default:
 		return
 	}
-	next := kind.On(StepCtx{M: m, Step: st, Now: at, Capsules: st.CapsulesIn(m)}, *st.Record.Phase, StepEvent{Kind: StepMoved, Now: at})
+	next := kind.On(c, *st.Record.Phase, StepEvent{Kind: StepMoved, Now: at})
 	if next.Phase == nil {
 		return
 	}
