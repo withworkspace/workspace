@@ -176,7 +176,11 @@ func (w *Workspace) afterVerify(slug string, n int, round mission.CheckRound, bu
 			return fmt.Sprintf("step %d is verified, and passes once the user's review is settled: %v", n, err)
 		}
 		why := fmt.Sprintf("verified by %s (%s)", shown, round.Summary())
-		if said := w.passStep(slug, n, "ws", why, mission.StepVerify); said != "" {
+		said, err := w.passed(slug, n, "ws", why, mission.StepVerify)
+		switch {
+		case err != nil:
+			return fmt.Sprintf("could not pass step %d: %v", n, err)
+		case said != "":
 			return said
 		}
 		return fmt.Sprintf("step %d is verified: %s", n, round.Summary())

@@ -218,8 +218,16 @@ func TestKindOf(t *testing.T) {
 			t.Errorf("a %s step isn't a step of yours, as a machine", typ)
 		}
 	}
-	if _, ok := KindOf(&Step{Type: StepWork}); ok {
-		t.Error("a Work step is a machine already")
+	for _, typ := range []string{StepWork, StepVerify} {
+		if k, ok := KindOf(&Step{Type: typ}); !ok || k != (crewKind{}) {
+			t.Errorf("a %s step isn't a step crew do, as a machine", typ)
+		}
+	}
+	if k, ok := KindOf(&Step{Type: StepOpenPR}); !ok || k != (prKind{}) {
+		t.Error("an Open Pull Request step isn't a machine")
+	}
+	if k, ok := KindOf(&Step{Type: StepPlan}); !ok || k != (planKind{}) {
+		t.Error("a Plan step isn't a machine")
 	}
 	if _, ok := KindOf(nil); ok {
 		t.Error("a brief's stage is a machine")

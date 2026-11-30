@@ -152,7 +152,8 @@ func Run(cfg Config) (restart bool, err error) {
 		// Crew's end is an event the orchestrator may look at (it does
 		// when crew ended by themselves).
 		d.w.Notify(spec.Slug, mission.OrchestratorEvent{Crew: spec.CrewID, Trigger: "ended", Stopped: stopped})
-		d.pokeRuns() // runs their session owned
+		d.w.Stood(spec.Slug) // its step's crew are gone, or one of them is
+		d.pokeRuns()         // runs their session owned
 	}
 	s.TrustFolders = func() bool {
 		l, err := config.ReadLocal(root)

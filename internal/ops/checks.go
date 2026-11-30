@@ -48,6 +48,7 @@ func (w *Workspace) CrewDone(slug, crewID string) string {
 	if err != nil {
 		return ""
 	}
+	defer w.stood(slug)
 	brief, _ := w.Missions.ReadBrief(slug)
 	states, _ := m.StageProgress(brief)
 	if st, ok := mission.StageFor(states, crewID); ok && st.Current && st.Step != nil && st.Step.Type == mission.StepWork && len(st.Step.Checks) == 0 {
@@ -97,6 +98,7 @@ func (w *Workspace) RunChecks(slug, crewID string) (string, error) {
 	if err != nil {
 		return "", err
 	}
+	defer w.stood(slug)
 	brief, _ := w.Missions.ReadBrief(slug)
 	st, id, ok := m.UncheckedDone(brief)
 	if !ok || id != crewID {
@@ -551,7 +553,7 @@ func (w *Workspace) passChecked(slug string, n int, round mission.CheckRound) st
 		}
 		return w.askAboutChecks(slug, n, round, "the work changed since checks ran ("+moved+")")
 	}
-	said, err := w.tryPassStep(slug, n, "ws", fmt.Sprintf("checks met (round %d)", round.N), mission.StepWork)
+	said, err := w.passed(slug, n, "ws", fmt.Sprintf("checks met (round %d)", round.N), mission.StepWork)
 	switch {
 	case err == nil && said != "":
 		return said
@@ -595,6 +597,7 @@ func shortCommit(c string) string {
 // looked at again (passChecked), now that the turn's over; otherwise the
 // orchestrator looks, where the turn is its to look at (Notify).
 func (w *Workspace) TurnEnded(slug, crewID string) {
+	defer w.stood(slug)
 	if said, ok := w.settleChecked(slug, crewID); ok {
 		execlog.Note(w.Root(), "checks "+slug, "%s", said)
 		return
@@ -670,7 +673,7 @@ func (w *Workspace) passApproved(slug string, n int, round mission.CheckRound) s
 		ids = append(ids, b.ID)
 	}
 	why := fmt.Sprintf("you approved %s (round %d: %s)", strings.Join(ids, ", "), round.N, round.Summary())
-	said, err := w.tryPassStep(slug, n, "you", why, cur.Step.Type)
+	said, err := w.passed(slug, n, "you", why, cur.Step.Type)
 	if err != nil {
 		return "" // it couldn't be passed on that: you're asked, and told why
 	}
@@ -807,6 +810,7 @@ func lastLines(s string, n int) string {
 // ended and can be, else fresh crew in their capsule, told to read their
 // handoff. It says what it did.
 func (w *Workspace) carryOn(m *mission.Mission, st mission.StageState, crewID, text string, by Actor) (string, error) {
+	defer w.stood(m.Slug)
 	c, ok := m.CrewByID(crewID)
 	if !ok {
 		return "", fmt.Errorf("%w: mission %s has no crew %s", ErrNotFound, m.Slug, crewID)

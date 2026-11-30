@@ -240,3 +240,73 @@ func TestAdvance_OpenPullRequest(t *testing.T) {
 		t.Errorf("then, at the review = %+v", p)
 	}
 }
+
+// A Work step's phase follows what happens at it: crew at work, ws
+// checking, the orchestrator looking, yours to say of its checks, crew
+// queued, and passed through its kind.
+func TestAdvance_AWorkStepsLife(t *testing.T) {
+	w, _, dir := workFixture(t, "1. unmet: nothing keeps a lookup")
+	w.cur.cfg.Missions.MaxRounds = 2
+	stands := func() string {
+		t.Helper()
+		_, _, _, p, _, ok := w.machineStep("cache")
+		if !ok {
+			t.Fatal("not at a step whose kind is a machine")
+		}
+		return p.Name
+	}
+	done := func(note string) {
+		w.Missions.SetCrewStatus("cache", "c1", mission.CrewDone, note)
+		w.CrewDone("cache", "c1")
+	}
+	// Reached before phases were kept, its crew at work.
+	w.Missions.CrewHook("cache", "c1", mission.Hook{Prompted: true})
+	if at := stands(); at != mission.CrewStepWorking {
+		t.Fatalf("crew at work: %s", at)
+	}
+	// Round 1, unmet: the orchestrator's (its run, here, is over at once).
+	done("cached")
+	if p := phaseOf(t, w, 1); p.Name == mission.CrewStepChecking || p.Name == mission.CrewStepWorking {
+		t.Errorf("after round 1 = %+v", p)
+	}
+	// Round 2 is the last: yours.
+	done("cached, again")
+	if p := phaseOf(t, w, 1); p.Name != mission.CrewStepYours || p.Yield.Kind != mission.YieldAsk {
+		t.Fatalf("after round 2 = %+v", p)
+	}
+	// Sent back: fresh crew queued for you.
+	m := mustLoad(t, w, "cache")
+	if _, err := w.AnswerTask("cache", m.Asking().N, AsYou, mission.ChecksSendBack); err != nil {
+		t.Fatal(err)
+	}
+	if p := phaseOf(t, w, 1); p.Name != mission.CrewStepQueued {
+		t.Errorf("sent back = %+v", p)
+	}
+	// Round 3, yours again, and passed as it is: through its kind.
+	os.WriteFile(filepath.Join(dir, "cache.go"), []byte("package cache\n"), 0o644)
+	done("cached, a third time")
+	m = mustLoad(t, w, "cache")
+	if _, err := w.AnswerTask("cache", m.Asking().N, AsYou, mission.ChecksPass); err != nil {
+		t.Fatal(err)
+	}
+	if st := stepOf(t, w, 1); !st.Accepted() || st.Record.AcceptedBy != "you" {
+		t.Errorf("step 1 = %+v", st.Record)
+	}
+}
+
+// Checks all met pass a Work step through its kind, for ws.
+func TestAdvance_ChecksMetPassAWorkStep(t *testing.T) {
+	w, _, dir := workFixture(t, "1. met: cache.go keeps each lookup")
+	os.WriteFile(filepath.Join(dir, "cache.go"), []byte("package cache\n"), 0o644)
+	w.Missions.SetCrewStatus("cache", "c1", mission.CrewDone, "cached")
+	if said := w.CrewDone("cache", "c1"); !strings.Contains(said, "passed step 1") {
+		t.Fatalf("CrewDone said %q", said)
+	}
+	if st := stepOf(t, w, 1); !st.Accepted() || st.Record.AcceptedBy != "ws" || !strings.HasPrefix(st.Record.Why, "checks met (round 1)") {
+		t.Errorf("step 1 = %+v", st.Record)
+	}
+	// The step after has its phase kept from when it was reached.
+	if _, st, _, p, kept, ok := w.machineStep("cache"); !ok || st.N != 2 || kept == 0 {
+		t.Errorf("step %d = %+v (kept %d, %v)", st.N, p, kept, ok)
+	}
+}

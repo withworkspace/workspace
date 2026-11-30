@@ -71,6 +71,10 @@ const (
 	// StepPRMerged: the step's pull request (from the capsule Text)
 	// merged.
 	StepPRMerged = "pr-merged"
+	// StepPassed: it's done, by what happened at it (its checks met, its
+	// verifier's bundle showing them, every run of it done): Text says
+	// what, By for whom it's recorded.
+	StepPassed = "passed"
 )
 
 // StepEvent is something that happened at a step.
@@ -85,6 +89,9 @@ type StepEvent struct {
 	Landed bool
 	// Task is the task of yours it answers.
 	Task *Task
+	// Until is, for a StepStood where an agent or ws is at the step, the
+	// time their turn must be over by, where something says.
+	Until time.Time
 }
 
 // What ws does for a step, as its kind asks.
@@ -117,6 +124,9 @@ const (
 	EffectOpenPR = "open-pr"
 	// EffectUnask: what ws asked you of its own, at no step, is moot.
 	EffectUnask = "unask"
+	// EffectStartCrew: start the step's crew (or its verifier), or queue
+	// them for you. It comes to a StepStood.
+	EffectStartCrew = "start-crew"
 )
 
 // Effect is one thing for ws to do.
@@ -175,6 +185,9 @@ type StepCtx struct {
 	// records, for a kind whose phase follows what ws does at it (an Open
 	// Pull Request step), and StandWho who's at it, where someone is.
 	Stand, StandWho string
+	// StandUntil is the time whoever's at it must be done by, where
+	// something says (the orchestrator's run, the checks' limit).
+	StandUntil time.Time
 }
 
 // StepKind is a kind of step, as a machine.
@@ -202,6 +215,8 @@ func KindOf(st *Step) (StepKind, bool) {
 		return planKind{}, true
 	case StepOpenPR:
 		return prKind{}, true
+	case StepWork, StepVerify:
+		return crewKind{}, true
 	}
 	return nil, false
 }

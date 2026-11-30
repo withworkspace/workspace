@@ -31,6 +31,7 @@ func (w *Workspace) Notify(slug string, e mission.OrchestratorEvent) bool {
 		}
 	}
 	w.start(job.Job{Kind: job.Orchestrate, Mission: slug, ID: e.Crew, Why: e.Trigger})
+	w.stood(slug) // the orchestrator's looking
 	return true
 }
 

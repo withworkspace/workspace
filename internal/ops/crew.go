@@ -131,6 +131,7 @@ func (l Launched) String() string {
 // with dispatch-limit once it's started as many as it may); anything you
 // start counts as you stepping in. Crew don't start other crew.
 func (w *Workspace) Launch(slug string, d Dispatch, by Actor) (Launched, error) {
+	defer w.stood(slug)
 	if by.Kind == Crew {
 		return Launched{}, refused("not-yours", "crew don't dispatch other crew: run ws mission done when your part is finished, and the orchestrator decides what follows")
 	}

@@ -47,6 +47,7 @@ func (w *Workspace) startStep(m *mission.Mission, st mission.StageState) string 
 	if st.Step != nil && st.Step.Type == mission.StepWait {
 		return w.reachWait(m, "", st)
 	}
+	defer w.stood(m.Slug)
 	return w.startStage(m, st)
 }
 

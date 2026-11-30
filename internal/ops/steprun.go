@@ -57,6 +57,7 @@ func heldWhy(st mission.StageState) string { return st.HeldWhy() }
 // call: in repos, one run in each, for a step that runs in several. For
 // the orchestrator, and you. It says what it did.
 func (w *Workspace) StartStep(slug string, repos []string, by Actor) (string, error) {
+	defer w.stood(slug)
 	if by.Kind == Crew || by.Kind == WS {
 		return "", refused("not-yours", "the orchestrator, or the user, starts a step that waits for a call")
 	}
@@ -360,7 +361,11 @@ func (w *Workspace) instanceDone(slug string, st mission.StageState, capsule, by
 		cur, _ := currentStep(w.Missions, m)
 		return fmt.Sprintf("step %d done in %s, still running in %s", st.N, in.Repo, strings.Join(cur.InstancesLeft(), ", "))
 	}
-	if said := w.passStep(slug, st.N, by, why+", in every repo", st.Step.Type); said != "" {
+	said, err := w.passed(slug, st.N, by, why+", in every repo", st.Step.Type)
+	switch {
+	case err != nil:
+		return fmt.Sprintf("could not pass step %d: %v", st.N, err)
+	case said != "":
 		return said
 	}
 	return fmt.Sprintf("step %d done in every repo", st.N)

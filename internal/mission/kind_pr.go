@@ -110,6 +110,10 @@ func (prKind) On(c StepCtx, p StepPhase, e StepEvent) Next {
 	case StepPRMerged:
 		return Next{Exit: &StepExit{By: "ws", Why: e.Text + "'s pull request merged", Settled: "pull request merged", Plain: true,
 			After: []Effect{{Kind: EffectUnask}}}}
+	case StepPassed:
+		// Every run of it merged, for a step with one in each of several
+		// repos.
+		return Next{Exit: &StepExit{By: e.By, Why: e.Text, Plain: true}}
 	case StepAccepted:
 		return Next{Exit: &StepExit{By: e.By, Why: e.Text}}
 	case StepTick:
