@@ -4,6 +4,7 @@ import (
 	"github.com/withworkspace/workspace/internal/execlog"
 	"github.com/withworkspace/workspace/internal/job"
 	"github.com/withworkspace/workspace/internal/mission"
+	"github.com/withworkspace/workspace/internal/orchestrator"
 )
 
 // Notify tells the orchestrator of an event on a mission, and says whether
@@ -31,7 +32,13 @@ func (w *Workspace) Notify(slug string, e mission.OrchestratorEvent) bool {
 		}
 	}
 	w.start(job.Job{Kind: job.Orchestrate, Mission: slug, ID: e.Crew, Why: e.Trigger})
-	w.stood(slug) // the orchestrator's looking
+	// The step the mission's at is told the orchestrator's looking, and
+	// until when its run counts.
+	until := w.now().Add(orchestrator.RunFor())
+	if m, err := w.Missions.Load(slug); err == nil && m.Orchestrating != nil {
+		until = m.Orchestrating.Until
+	}
+	w.tell(slug, mission.StepEvent{Kind: mission.StepWoke, Text: e.Trigger, Taken: true, Until: until}, AsWS)
 	return true
 }
 

@@ -48,7 +48,7 @@ func (w *Workspace) CrewDone(slug, crewID string) string {
 	if err != nil {
 		return ""
 	}
-	defer w.stood(slug)
+	defer w.moved(slug)
 	brief, _ := w.Missions.ReadBrief(slug)
 	states, _ := m.StageProgress(brief)
 	if st, ok := mission.StageFor(states, crewID); ok && st.Current && st.Step != nil && st.Step.Type == mission.StepWork && len(st.Step.Checks) == 0 {
@@ -75,7 +75,19 @@ func (w *Workspace) CrewDone(slug, crewID string) string {
 	if said := w.verifyAgain(m, crewID); said != "" {
 		return said
 	}
-	if st, id, ok := m.UncheckedDone(brief); ok && id == crewID {
+	st, id, unchecked := m.UncheckedDone(brief)
+	unchecked = unchecked && id == crewID
+	if _, at, ok := w.crewStep(slug); ok {
+		// Its kind's to say what follows (mission's crewKind): its checks
+		// run, where it has some that haven't been; else the
+		// orchestrator looks.
+		adv, err := w.advance(slug, at.N, mission.StepEvent{Kind: mission.StepCrewDone, Who: crewID, Unchecked: unchecked}, AsWS)
+		if failed := w.stepFailed(slug, at.N, "take "+crewID+"'s done at", err); failed != "" {
+			return failed
+		}
+		return adv.Said
+	}
+	if unchecked {
 		if w.start(job.Job{Kind: job.Check, Mission: slug, ID: crewID}) {
 			return fmt.Sprintf("ws runs step %d's checks", st.N)
 		}
@@ -91,14 +103,14 @@ func (w *Workspace) CrewDone(slug, crewID string) string {
 
 // RunChecks runs the checks of the step crew reported done at, and has the
 // judge judge those in words, keeps the round, and acts on it
-// (afterChecks). It says what it did; "" when there's nothing to check
+// (checked). It says what it did; "" when there's nothing to check
 // (the step's moved on, or its done is checked already).
 func (w *Workspace) RunChecks(slug, crewID string) (string, error) {
 	m, err := w.Missions.Load(slug)
 	if err != nil {
 		return "", err
 	}
-	defer w.stood(slug)
+	defer w.moved(slug)
 	brief, _ := w.Missions.ReadBrief(slug)
 	st, id, ok := m.UncheckedDone(brief)
 	if !ok || id != crewID {
@@ -183,7 +195,19 @@ func (w *Workspace) RunChecks(slug, crewID string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	return w.afterChecks(slug, st.N, round), nil
+	return w.checked(slug, st.N, round, "")
+}
+
+// checked puts a round of step n's checks, as recorded, to its kind,
+// which says what follows (mission's crewKind): passed, sent back, the
+// orchestrator's, or yours. It says what was done; "" where the mission
+// has moved on from the step.
+func (w *Workspace) checked(slug string, n int, round mission.CheckRound, bundle string) (string, error) {
+	adv, err := w.advance(slug, n, mission.StepEvent{Kind: mission.StepChecked, Checked: w.checkedFacts(slug, n, round, bundle)}, AsWS)
+	if errors.Is(err, errStepMoved) {
+		return "", nil
+	}
+	return adv.Said, err
 }
 
 // runCheckTask runs a step's check that's a command as a task (a run that
@@ -472,108 +496,6 @@ func (w *Workspace) askJudge(pick harness.Pick, h harness.Converser, j prompt.Ju
 	return rep, prompt.ReadVerdicts(rep.Output, len(j.Checks)), nil
 }
 
-// afterChecks acts on a round of step n's checks: all met, ws passes the
-// step; any can't tell, it's yours; unmet, the orchestrator's call by the
-// process, until max_rounds have come round (or with the orchestrator
-// off), then yours. It says what it did.
-func (w *Workspace) afterChecks(slug string, n int, round mission.CheckRound) string {
-	m, _ := w.Missions.Load(slug)
-	cur, _ := currentStep(w.Missions, m)
-	if _, ok := cur.Instance(round.Capsule); ok && cur.N == n && round.Met() {
-		return w.instanceDone(slug, cur, round.Capsule, "ws", "checks met")
-	}
-	// Rounds count where they ran: a step in several repos has its own in
-	// each.
-	rounds := 0
-	if cur.Record != nil {
-		for _, r := range cur.Record.Checks {
-			if r.Capsule == round.Capsule {
-				rounds++
-			}
-		}
-	}
-	round.N = max(rounds, 1)
-	if round.Met() {
-		return w.passChecked(slug, n, round)
-	}
-	if cant := round.With(mission.CheckCantTell); len(cant) > 0 && len(round.With(mission.CheckUnmet)) == 0 {
-		return w.askAboutChecks(slug, n, round, "the judge could not decide on "+checkList(cant)+": your call")
-	}
-	if round.N >= w.Config().MaxRounds() {
-		return w.askAboutChecks(slug, n, round, fmt.Sprintf("%d %s unmet, the most allowed (%s)", round.N, plural(round.N, "round"), guaranteeMaxRounds(w.Config().MaxRounds()).Key))
-	}
-	if said, ok := w.stepUp(slug, n, round); ok {
-		return said
-	}
-	if w.Notify(slug, mission.OrchestratorEvent{Crew: round.Crew, Trigger: "checks"}) {
-		return fmt.Sprintf("step %d's checks aren't all met (%s): the orchestrator decides what follows, by the process", n, round.Summary())
-	}
-	return w.askAboutChecks(slug, n, round, "the orchestrator is not running to send back")
-}
-
-// passChecked passes step n for ws, round's checks all met, and says what
-// it did. Three things stop it, and each is said on the mission rather
-// than left in ws's own log:
-//
-//   - Its crew are in a turn begun since they reported done (a message
-//     sent to them after it). What they're doing now isn't in what was
-//     checked, so the step isn't passed under them: TurnEnded looks again
-//     when the turn ends.
-//   - The capsule isn't at the commit the round ran at: they've committed
-//     since, so what's there isn't what was checked. Still running,
-//     they're asked to report done again, and it's checked again; gone,
-//     it's yours to say.
-//   - Anything else that refuses it is yours to pass, asked as checks not
-//     all met are.
-func (w *Workspace) passChecked(slug string, n int, round mission.CheckRound) string {
-	met := fmt.Sprintf("step %d's checks met", n)
-	m, err := w.Missions.Load(slug)
-	if err != nil {
-		return met
-	}
-	if err := w.acceptAllowed(m); err != nil {
-		return fmt.Sprintf("%s, and it passes once the user's review is settled: %v", met, err)
-	}
-	brief, _ := w.Missions.ReadBrief(slug)
-	if _, id, ok := m.UncheckedDone(brief); ok {
-		return fmt.Sprintf("%s, and %s has reported done again since: ws checks that", met, id)
-	}
-	c, ok := m.CrewByID(round.Crew)
-	running := ok && c.Ended == nil
-	if running && c.InTurnSinceDone() {
-		return w.notePass(slug, fmt.Sprintf("%s (round %d): passes when %s's current turn ends", met, round.N, c.ID))
-	}
-	if head := w.capsuleHead(round.Capsule); round.Commit != "" && head != "" && head != round.Commit {
-		moved := fmt.Sprintf("%s now at %s, checks ran at %s", round.Capsule, shortCommit(head), shortCommit(round.Commit))
-		if running {
-			text := fmt.Sprintf("Step %d's checks are met for the work as it was when you reported done, and you've committed since (%s). If what you've added is finished, report done again with a handoff (ws mission done): ws checks it again, and passes the step on that.", n, moved)
-			if _, err := w.Say(slug, c.ID, text, AsWS); err == nil {
-				return w.notePass(slug, fmt.Sprintf("%s (round %d), but the work changed since (%s): asked %s to report done again", met, round.N, moved, c.ID))
-			}
-		}
-		return w.askAboutChecks(slug, n, round, "the work changed since checks ran ("+moved+")")
-	}
-	said, err := w.passed(slug, n, "ws", fmt.Sprintf("checks met (round %d)", round.N), mission.StepWork)
-	switch {
-	case err == nil && said != "":
-		return said
-	case err == nil:
-		return met
-	}
-	if t, open := m.StepTask(n); open && t.Verb == mission.TaskChecks {
-		// You've been asked of it already: once is enough.
-		return fmt.Sprintf("%s, and ws still couldn't pass it: %v", met, err)
-	}
-	return w.askAboutChecks(slug, n, round, "could not pass the step: "+err.Error())
-}
-
-// notePass says on the mission why a step whose checks are met isn't
-// passed yet, and gives it back to say.
-func (w *Workspace) notePass(slug, text string) string {
-	w.Missions.AppendLog(slug, mission.Event{Kind: mission.EventNote, Crew: "ws", Text: text}) //nolint:errcheck // a note
-	return text
-}
-
 // capsuleHead is the commit capsule (repo/name) is at, or "" where it
 // can't be read.
 func (w *Workspace) capsuleHead(capsule string) string {
@@ -592,88 +514,69 @@ func shortCommit(c string) string {
 	return c
 }
 
-// TurnEnded is what follows a turn of crew's ending. A step whose checks
-// came round met while they were in a turn begun since their done is
-// looked at again (passChecked), now that the turn's over; otherwise the
-// orchestrator looks, where the turn is its to look at (Notify).
+// TurnEnded is what follows a turn of crew's ending, at a step crew do:
+// its kind's to say (mission's crewKind). A step whose checks came round
+// met while they were in a turn begun since their done is looked at
+// again, now that the turn's over; otherwise the orchestrator looks,
+// where the turn is its to look at (Notify). At any other step, or a
+// brief's stage, the orchestrator looks.
 func (w *Workspace) TurnEnded(slug, crewID string) {
-	defer w.stood(slug)
-	if said, ok := w.settleChecked(slug, crewID); ok {
-		execlog.Note(w.Root(), "checks "+slug, "%s", said)
+	if _, st, ok := w.crewStep(slug); ok {
+		adv, err := w.advance(slug, st.N, mission.StepEvent{Kind: mission.StepTurnEnded, Who: crewID, Settles: w.settles(slug, crewID)}, AsWS)
+		w.stepFailed(slug, st.N, "take the end of "+crewID+"'s turn at", err)
+		if adv.Said != "" {
+			execlog.Note(w.Root(), "checks "+slug, "%s", adv.Said)
+		}
 		return
 	}
+	defer w.moved(slug)
 	w.Notify(slug, mission.OrchestratorEvent{Crew: crewID, Trigger: "quiet"})
 }
 
-// settleChecked looks again at the step the mission is at, when its
-// latest round of checks is all met, was run on crew crewID's done, which
-// still stands, and nothing passed it: what held it may be over. It says
-// what it did, and whether there was such a step.
-func (w *Workspace) settleChecked(slug, crewID string) (string, bool) {
+// CrewEnded is what follows crew's session ending, at a step crew do: its
+// kind's to say (the orchestrator looks, unless someone stopped them). At
+// any other step, the orchestrator may look, as it did.
+func (w *Workspace) CrewEnded(slug, crewID string, stopped bool) {
+	if _, st, ok := w.crewStep(slug); ok {
+		_, err := w.advance(slug, st.N, mission.StepEvent{Kind: mission.StepCrewEnded, Who: crewID, Stopped: stopped}, AsWS)
+		w.stepFailed(slug, st.N, "take the end of "+crewID+"'s session at", err)
+		return
+	}
+	w.Notify(slug, mission.OrchestratorEvent{Crew: crewID, Trigger: "ended", Stopped: stopped})
+	w.moved(slug)
+}
+
+// settles reports whether the step the mission is at waits on crew
+// crewID's turn ending to be passed: its latest round of checks is all
+// met, was run on their done, which still stands, and nothing passed it.
+func (w *Workspace) settles(slug, crewID string) bool {
 	m, err := w.Missions.Load(slug)
 	if err != nil || m.Checking != nil {
-		return "", false
+		return false
 	}
 	cur, ok := currentStep(w.Missions, m)
 	if !ok || cur.Step.Type != mission.StepWork || len(cur.Step.Checks) == 0 || len(cur.Instances()) > 0 {
-		return "", false
+		return false
 	}
 	round, ok := cur.Record.LatestChecks()
 	if !ok || !round.Met() || round.Crew != crewID {
-		return "", false
+		return false
 	}
-	if c, ok := m.CrewByID(crewID); !ok || c.Status != mission.CrewDone || round.Done != "" && round.Done != c.DoneKey() {
-		return "", false
-	}
-	return w.passChecked(slug, cur.N, round), true
+	c, ok := m.CrewByID(crewID)
+	return ok && c.Status == mission.CrewDone && (round.Done == "" || round.Done == c.DoneKey())
 }
 
-// askAboutChecks makes step n yours, its checks not all met: pass it as it
-// is, send it back to its crew with what's unmet, or say what to do.
-func (w *Workspace) askAboutChecks(slug string, n int, round mission.CheckRound, why string) string {
-	if said := w.passApproved(slug, n, round); said != "" {
-		return said
-	}
-	text := fmt.Sprintf("Step %d's checks, round %d: %s. %s. %sass as is, send back to %s with what's unmet, or say what to do.", n, round.N, round.Summary(), upperFirst(why), w.checksShownBy(slug, n, round.Crew), round.Crew)
-	if _, err := w.Missions.AskAtStep(slug, mission.TaskChecks, text, n, mission.ChecksPass, mission.ChecksSendBack); err != nil {
-		return "couldn't ask the user: " + err.Error()
-	}
-	return fmt.Sprintf("step %d's checks aren't all met (%s): it's the user's, as %s", n, round.Summary(), why)
-}
-
-// passApproved passes step n, its checks about to be yours to say, where
-// you've said already: you approved every bundle that shows them before
-// ws came to ask, and the work is as it was when they were handed over.
-// Approving them once asked passes the step, and so does having approved
-// them. A bundle whose capsule has moved on since shows work that's
-// changed, so that's still asked. It says what it did, or "" when you're
-// to be asked.
+// passApproved passes step n for you where you've said of its checks
+// already: you approved every bundle that shows them, and the work is as
+// it was when they were handed over (checkedFacts). It says what it did,
+// or "" when you're to be asked.
 func (w *Workspace) passApproved(slug string, n int, round mission.CheckRound) string {
-	m, err := w.Missions.Load(slug)
-	if err != nil {
+	f := w.checkedFacts(slug, n, round, "")
+	if len(f.Approved) == 0 {
 		return ""
 	}
-	cur, ok := currentStep(w.Missions, m)
-	if !ok || cur.N != n || len(cur.Instances()) > 0 {
-		// A step that runs in several repos passes run by run.
-		return ""
-	}
-	brief, _ := w.Missions.ReadBrief(slug)
-	states, _ := m.StageProgress(brief)
-	looks := m.ChecksLooks(states, n)
-	if len(looks) == 0 {
-		return ""
-	}
-	var ids []string
-	for _, l := range looks {
-		b, ok := m.Bundle(l.Bundle)
-		if !ok || !l.Approved || w.bundleMovedOn(b) {
-			return ""
-		}
-		ids = append(ids, b.ID)
-	}
-	why := fmt.Sprintf("you approved %s (round %d: %s)", strings.Join(ids, ", "), round.N, round.Summary())
-	said, err := w.passed(slug, n, "you", why, cur.Step.Type)
+	why := fmt.Sprintf("you approved %s (round %d: %s)", strings.Join(f.Approved, ", "), round.N, round.Summary())
+	said, err := w.passed(slug, n, "you", why, mission.StepWork, mission.StepVerify)
 	if err != nil {
 		return "" // it couldn't be passed on that: you're asked, and told why
 	}
@@ -810,7 +713,7 @@ func lastLines(s string, n int) string {
 // ended and can be, else fresh crew in their capsule, told to read their
 // handoff. It says what it did.
 func (w *Workspace) carryOn(m *mission.Mission, st mission.StageState, crewID, text string, by Actor) (string, error) {
-	defer w.stood(m.Slug)
+	defer w.moved(m.Slug)
 	c, ok := m.CrewByID(crewID)
 	if !ok {
 		return "", fmt.Errorf("%w: mission %s has no crew %s", ErrNotFound, m.Slug, crewID)

@@ -292,7 +292,7 @@ func (w *Workspace) OpenWrittenPR(slug, capsule string) string {
 	if !ok {
 		return ""
 	}
-	defer w.stood(slug) // once it's no longer being written
+	defer w.moved(slug) // once it's no longer being written
 	defer func() { logFailed(w.Missions.EndWritingPR(slug, capsule)) }()
 	by := actorBy(p.By)
 	if by.Kind == WS {

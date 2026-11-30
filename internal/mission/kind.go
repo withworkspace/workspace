@@ -68,17 +68,50 @@ const (
 	// the planner's (Text says how).
 	StepPlanProposed = "plan-proposed"
 	StepPlanWritten  = "plan-written"
-	// StepStood: ws moved the step by its own hand (opened its pull
-	// request, read what GitHub says of it), and says where it now
-	// stands: Text is where, By who's at it, where someone is.
-	StepStood = "stood"
+	// StepMoved: something around the step moved (its pull request as
+	// GitHub was seen to say it stands, crew started or stopped, a
+	// question asked or answered). A kind whose phases rest where the
+	// mission's record puts them looks at where that is now.
+	StepMoved = "moved"
+	// StepSettled: what the step was in the middle of is over, and
+	// nothing more follows from it: it's where it rests.
+	StepSettled = "settled"
 	// StepPRMerged: the step's pull request (from the capsule Text)
-	// merged.
+	// merged. StepPROpened: ws has opened the step's pull requests, or
+	// tried to.
 	StepPRMerged = "pr-merged"
+	StepPROpened = "pr-opened"
 	// StepPassed: it's done, by what happened at it (its checks met, its
 	// verifier's bundle showing them, every run of it done): Text says
 	// what, By for whom it's recorded.
 	StepPassed = "passed"
+	// StepStarted: ws tried to start its crew. Text is how that came out
+	// (StartLaunched…), Who the crew, Said what ws said of it.
+	StepStarted = "started"
+	// StepCrewDone: crew (Who) reported done. Unchecked: at a step with
+	// something to check, which hasn't been.
+	StepCrewDone = "crew-done"
+	// StepChecked: a round of its checks is recorded (Checked).
+	StepChecked = "checked"
+	// StepCrewEnded: crew's (Who) session ended. Stopped: someone stopped
+	// it.
+	StepCrewEnded = "crew-ended"
+	// StepWoke: the orchestrator was asked to look, for Text (its
+	// trigger). Taken: it's looking, until Until.
+	StepWoke = "woke"
+	// StepOrchestrated: the orchestrator's run is over.
+	StepOrchestrated = "orchestrated"
+	// StepUpTried: ws tried to start the step again a level up (OK: it
+	// did, and Said says what).
+	StepUpTried = "step-up-tried"
+	// StepToldCrew: ws told its crew something (OK: it reached them).
+	StepToldCrew = "told-crew"
+	// StepSentBack: ws sent the work back to the crew who made it (OK),
+	// or couldn't (Text says why).
+	StepSentBack = "sent-back"
+	// StepPassFailed: ws tried to pass it, as its kind said, and
+	// couldn't: Text says why.
+	StepPassFailed = "pass-failed"
 )
 
 // StepEvent is something that happened at a step.
@@ -93,9 +126,19 @@ type StepEvent struct {
 	Landed bool
 	// Task is the task of yours it answers.
 	Task *Task
-	// Until is, for a StepStood where an agent or ws is at the step, the
-	// time their turn must be over by, where something says.
+	// Until is the time the orchestrator's run must be over by, for a
+	// StepWoke it took.
 	Until time.Time
+	// Who is the crew it's of, and Said what ws said as it happened.
+	Who, Said string
+	// OK, Taken, Stopped, Unchecked, Settles say how it came out, by its
+	// kind: see each event.
+	OK, Taken, Stopped, Unchecked bool
+	// Settles, for a StepTurnEnded: the step's checks came round met
+	// while this crew were in a turn, and wait on its ending.
+	Settles bool
+	// Checked is a round of the step's checks, and what's so around it.
+	Checked *Checked
 }
 
 // What ws does for a step, as its kind asks.
@@ -118,21 +161,23 @@ const (
 	// EffectDecide: keep Text as a decision of By's, the answer to what
 	// Asked asked.
 	EffectDecide = "decide"
-	// EffectWake: have the orchestrator look, for Text (its trigger).
+	// EffectWake: have the orchestrator look, for Text (its trigger), at
+	// what crew (Who) did. Where it doesn't take it, that comes to a
+	// StepWoke that says so.
 	EffectWake = "wake"
 	// EffectAskPlanner: ask the planner, in its conversation, Text. It
 	// comes to a StepPlannerAsked, or a StepPlannerFailed.
 	EffectAskPlanner = "ask-planner"
 	// EffectOpenPR: open the step's pull request, or pull requests, Text
-	// what's to be said of the step before. It comes to a StepStood.
+	// what's to be said of the step before. It comes to a StepPROpened.
 	EffectOpenPR = "open-pr"
 	// EffectUnask: what ws asked you of its own, at no step, is moot.
 	EffectUnask = "unask"
 	// EffectStartCrew: start the step's crew (or its verifier), or queue
-	// them for you. It comes to a StepStood.
+	// them for you. It comes to a StepStarted.
 	EffectStartCrew = "start-crew"
 	// EffectHold: have whoever makes the call at a step that waits for
-	// one make it: the orchestrator, or you. It comes to a StepStood.
+	// one make it: the orchestrator, or you. It comes to a StepMoved.
 	EffectHold = "hold"
 	// EffectSendBack: send the step back to its crew, with what its
 	// checks found unmet. EffectMoreTime: give its crew more time.
@@ -140,6 +185,25 @@ const (
 	EffectSendBack = "send-back"
 	EffectMoreTime = "more-time"
 	EffectWrapUp   = "wrap-up"
+	// EffectRunChecks: run the checks of the step crew (Who) reported
+	// done at. It comes to a StepChecked.
+	EffectRunChecks = "run-checks"
+	// EffectRecheck: look again at the step's latest round of checks,
+	// which crew (Who) were in a turn for. It comes to a StepChecked.
+	EffectRecheck = "recheck"
+	// EffectLog: say Text in the mission's log, as ws.
+	EffectLog = "log"
+	// EffectTellCrew: tell crew (Who) Text. It comes to a StepToldCrew.
+	EffectTellCrew = "tell-crew"
+	// EffectStepUp: start the step again a level up, where its crew ran
+	// at a level with one above. It comes to a StepUpTried.
+	EffectStepUp = "step-up"
+	// EffectInstanceDone: the step's run in the capsule Text is done (By,
+	// Why): the step, once every run is.
+	EffectInstanceDone = "instance-done"
+	// EffectSendBackWork: send the work a Verify step found unmet back
+	// to the crew who made it (Who). It comes to a StepSentBack.
+	EffectSendBackWork = "send-back-work"
 )
 
 // Effect is one thing for ws to do.
@@ -152,6 +216,11 @@ type Effect struct {
 	Task    int
 	Keep    bool
 	Asked   *Asked
+	// Who is the crew it's for, Why what's recorded of it, and Checked
+	// the round of checks it follows, which comes back with what it comes
+	// to.
+	Who, Why string
+	Checked  *Checked
 }
 
 // StepExit is a step leaving its kind's machine: passed, by whom and
@@ -167,6 +236,10 @@ type StepExit struct {
 	// someone's call to pass it, which what's open on the mission (a
 	// review asking for changes) could refuse.
 	Plain bool
+	// OrElse, where set, has a pass that fails put to the kind as a
+	// StepPassFailed with it, for the kind to say what follows; without
+	// it, the failure is whoever asked's to hear.
+	OrElse *Checked
 }
 
 // Next is what follows an event: the phase the step's now in (nil where
@@ -201,13 +274,9 @@ type StepCtx struct {
 	Look, Capsule string
 	// OrchestratorOn is whether the orchestrator's there to be woken.
 	OrchestratorOn bool
-	// Stand is where the step stands, as ws reads it off the mission's
-	// records, for a kind whose phase follows what ws does at it (an Open
-	// Pull Request step), and StandWho who's at it, where someone is.
-	Stand, StandWho string
-	// StandUntil is the time whoever's at it must be done by, where
-	// something says (the orchestrator's run, the checks' limit).
-	StandUntil time.Time
+	// Capsules are the capsules the step's work is in (repo/name): one,
+	// or with a step that runs in several repos, each.
+	Capsules []string
 }
 
 // StepKind is a kind of step, as a machine.

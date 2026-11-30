@@ -474,7 +474,7 @@ func (w *Workspace) Answer(slug string, by Actor, text string) (Answered, error)
 //     is recorded as a decision and goes to the orchestrator, and the step
 //     stays yours.
 func (w *Workspace) AnswerTask(slug string, n int, by Actor, text string) (Answered, error) {
-	defer w.stood(slug)
+	defer w.moved(slug)
 	text = strings.TrimSpace(text)
 	if by.Kind == Orchestrator {
 		return Answered{}, refused("not-yours", "the orchestrator asks with ws mission flag; the user, or crew they ask, answers")

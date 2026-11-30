@@ -37,7 +37,7 @@ type Flagged struct {
 // back, and approving the bundle that shows its checks passes it; where
 // they've approved that already, it passes here, with nothing to ask.
 func (w *Workspace) Flag(slug, text string, by Actor, options ...string) (Flagged, error) {
-	defer w.stood(slug)
+	defer w.moved(slug)
 	m, err := w.load(slug)
 	if err != nil {
 		return Flagged{}, err

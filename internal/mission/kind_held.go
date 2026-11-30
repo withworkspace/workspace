@@ -1,5 +1,7 @@
 package mission
 
+import "time"
+
 // A step that waits for someone's call to start (it applies only if, or
 // runs in each of several repos), as a machine: whatever its kind, until
 // it's started or skipped it's held. Its phases:
@@ -11,37 +13,37 @@ package mission
 // own kind, and it begins there) or skipped (it's passed, not done).
 type heldKind struct{}
 
-// The phases of a held step, which are also where ws says it stands.
+// The phases of a held step.
 const (
 	HeldDeciding = "deciding"
 	HeldYours    = "yours"
 )
 
-func heldPhase(stand string, c StepCtx) StepPhase {
-	if stand == HeldDeciding {
-		return StepPhase{Name: HeldDeciding, Yield: agentYield(RoleOrchestrator, c.StandUntil)}
+// heldRests is whose call a held step is: the orchestrator's while its
+// run's under way, else yours.
+func heldRests(c StepCtx) StepPhase {
+	if r := c.M.Orchestrating; r != nil && c.Now.Before(r.Until) {
+		return StepPhase{Name: HeldDeciding, Yield: agentYield(RoleOrchestrator, r.Until)}
 	}
 	return StepPhase{Name: HeldYours, Yield: askYou}
 }
 
 func (heldKind) Enter(c StepCtx) Next {
-	// The orchestrator's asked first: its phase is where that leaves it.
-	p := heldPhase(HeldDeciding, c)
+	// The orchestrator's asked first, or with it off, you: its phase is
+	// where that leaves it.
+	p := StepPhase{Name: HeldDeciding, Yield: agentYield(RoleOrchestrator, time.Time{})}
 	return Next{Phase: &p, Effects: []Effect{{Kind: EffectHold, Text: c.Done}}}
 }
 
-func (heldKind) Adopt(c StepCtx) StepPhase { return heldPhase(c.Stand, c) }
+func (heldKind) Adopt(c StepCtx) StepPhase { return heldRests(c) }
 
 func (heldKind) On(c StepCtx, p StepPhase, e StepEvent) Next {
-	if e.Kind != StepStood {
-		return Next{}
+	switch e.Kind {
+	case StepMoved, StepOrchestrated, StepWoke, StepTick:
+		// Whose call it is, as the orchestrator's run begins and ends.
+		return to(p, heldRests(c))
 	}
-	c.StandUntil = e.Until
-	next := heldPhase(e.Text, c)
-	if next.Name == p.Name {
-		return Next{}
-	}
-	return Next{Phase: &next}
+	return Next{}
 }
 
 // KindFor is the machine step st is, as it stands: held, while it waits

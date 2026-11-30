@@ -29,13 +29,21 @@ func TestPRStandOf(t *testing.T) {
 	}
 }
 
-// An Open Pull Request step's phase is where ws says it stands; it's
-// passed when its pull request merges.
+// An Open Pull Request step rests where the mission's record puts it;
+// it's passed when its pull request merges.
 func TestPRKind(t *testing.T) {
 	now := time.Date(2026, 11, 30, 12, 0, 0, 0, time.UTC)
-	m, st := yoursAt(t, "Open Pull Request\n   - in: `api`")
-	c := StepCtx{M: m, Step: st, Now: now, Done: "Step 1 is done. "}
+	at := func(edit func(m *Mission)) StepCtx {
+		m, st := yoursAt(t, "Open Pull Request\n   - in: `api`")
+		m.Capsules = []Capsule{{Repo: "api", Name: "fix"}, {Repo: "web", Name: "fix"}}
+		if edit != nil {
+			edit(m)
+		}
+		return StepCtx{M: m, Step: st, Now: now, Done: "Step 1 is done. ", Capsules: []string{"api/fix"}}
+	}
+	seen := func(p SeenPR) func(m *Mission) { return func(m *Mission) { m.Capsules[0].SeenPR = &p } }
 
+	c := at(nil)
 	next := prKind{}.Enter(c)
 	if p := next.Phase; p == nil || p.Name != PRStepOpening || p.Yield.Kind != YieldBusy || !p.Yield.Until.Equal(now.Add(prOpenWithin)) ||
 		len(next.Effects) != 1 || next.Effects[0].Kind != EffectOpenPR || next.Effects[0].Text != "Step 1 is done. " {
@@ -43,37 +51,55 @@ func TestPRKind(t *testing.T) {
 	}
 	opening := *next.Phase
 
-	for _, c2 := range []struct {
-		stand, who string
-		phase      string
-		yield      YieldKind
-		by         string
+	for _, tc := range []struct {
+		name  string
+		edit  func(m *Mission)
+		phase string
+		yield YieldKind
+		who   string
 	}{
-		{PRStepWriting, "", PRStepWriting, YieldAgent, "PR writer"},
-		{PRStepCrew, "c2", PRStepCrew, YieldAgent, "c2"},
-		{PRStepAsking, "", PRStepAsking, YieldBusy, "ws"},
-		{PRStepOpen, "", PRStepOpen, YieldOutside, "GitHub"},
-		{PRStepRed, "", PRStepRed, YieldDo, ""},
-		{PRStepReady, "", PRStepReady, YieldDo, ""},
-		{PRStepYours, "", PRStepYours, YieldAsk, ""},
-		{"", "", PRStepYours, YieldAsk, ""}, // nothing open, and nothing says why
+		{"asked of you", func(m *Mission) { m.Tasks = []Task{{N: 1, Kind: TaskYours, Verb: TaskApprove, Step: 2}} }, PRStepYours, YieldAsk, ""},
+		{"being written", func(m *Mission) { m.WritingPRs = []WritingPR{{Capsule: "api/fix", Step: 2, Since: now}} }, PRStepWriting, YieldAgent, "PR writer"},
+		{"crew at work in its capsule", func(m *Mission) { m.Crew = []Crew{{ID: "c2", Capsule: "api/fix", Started: now}} }, PRStepCrew, YieldAgent, "c2"},
+		{"crew at work elsewhere", func(m *Mission) {
+			m.Crew = []Crew{{ID: "c2", Capsule: "web/fix", Started: now}}
+			m.Capsules[0].SeenPR = &SeenPR{Number: 5, Checks: "pending"}
+		}, PRStepOpen, YieldOutside, "GitHub"},
+		{"open, nothing known of it", seen(SeenPR{Number: 5}), PRStepAsking, YieldBusy, "ws"},
+		{"checks running", seen(SeenPR{Number: 5, Checks: "pending"}), PRStepOpen, YieldOutside, "GitHub"},
+		{"checks failing", seen(SeenPR{Number: 5, Checks: "failure"}), PRStepRed, YieldDo, ""},
+		{"ready to merge", seen(SeenPR{Number: 5, Checks: "success", Review: "APPROVED"}), PRStepReady, YieldDo, ""},
+		{"another capsule's pull request isn't its own", func(m *Mission) { m.Capsules[1].SeenPR = &SeenPR{Number: 9, Checks: "failure"} }, PRStepYours, YieldAsk, ""},
+		{"nothing open, and nothing says why", nil, PRStepYours, YieldAsk, ""},
+		{"merged, and not yet passed", seen(SeenPR{Number: 5, Merged: true}), PRStepYours, YieldAsk, ""},
 	} {
-		next := prKind{}.On(c, opening, StepEvent{Kind: StepStood, Text: c2.stand, By: c2.who})
-		if p := next.Phase; p == nil || p.Name != c2.phase || p.Yield.Kind != c2.yield || p.Yield.Who != c2.by || next.Exit != nil {
-			t.Errorf("stood %q: went to %+v, want %s (%s %q)", c2.stand, p, c2.phase, c2.yield, c2.by)
+		c := at(tc.edit)
+		if p := prRests(c); p.Name != tc.phase || p.Yield.Kind != tc.yield || p.Yield.Who != tc.who {
+			t.Errorf("%s: rests in %+v, want %s (%s %q)", tc.name, p, tc.phase, tc.yield, tc.who)
+		}
+		// Opened, or said to have moved, it's there; while ws is opening
+		// it, what moves isn't what it waits on.
+		if next := (prKind{}).On(c, opening, StepEvent{Kind: StepPROpened}); next.Phase == nil || next.Phase.Name != tc.phase {
+			t.Errorf("%s: opened, went to %+v", tc.name, next.Phase)
+		}
+		if next := (prKind{}).On(c, opening, StepEvent{Kind: StepMoved}); !next.Unhandled() {
+			t.Errorf("%s: moved while opening: %+v", tc.name, next)
+		}
+		if next := (prKind{}).On(c, prRests(c), StepEvent{Kind: StepMoved}); next.Phase != nil {
+			t.Errorf("%s: moved, where it was: went to %+v", tc.name, next.Phase)
 		}
 	}
-	// Said to stand where it is, it stays: its phase isn't begun again.
-	open, _ := prPhase(PRStepOpen, "", now)
-	if next := (prKind{}).On(c, open, StepEvent{Kind: StepStood, Text: PRStepOpen}); next.Phase != nil {
-		t.Errorf("stood where it was: went to %+v", next.Phase)
-	}
-	crew, _ := prPhase(PRStepCrew, "c2", now)
-	if next := (prKind{}).On(c, crew, StepEvent{Kind: StepStood, Text: PRStepCrew, By: "c3"}); next.Phase == nil || next.Phase.Yield.Who != "c3" {
-		t.Errorf("other crew at it: went to %+v", next.Phase)
+	// The most pressing of several pull requests' standings is its.
+	two := at(func(m *Mission) {
+		m.Capsules[0].SeenPR, m.Capsules[1].SeenPR = &SeenPR{Number: 5, Checks: "pending"}, &SeenPR{Number: 9, Checks: "failure"}
+	})
+	two.Capsules = []string{"api/fix", "web/fix"}
+	if p := prRests(two); p.Name != PRStepRed {
+		t.Errorf("one waiting, one red: rests in %+v", p)
 	}
 
 	// Merged: passed, by what happened, and what was asked of it is moot.
+	open := prPhase(PRStepOpen, "", now)
 	merged := prKind{}.On(c, open, StepEvent{Kind: StepPRMerged, Text: "api/fix"})
 	if x := merged.Exit; x == nil || x.By != "ws" || x.Why != "api/fix's pull request merged" || !x.Plain || x.Settled != "pull request merged" ||
 		!slices.Equal(effectKinds(x.After), []string{EffectUnask}) {
@@ -82,10 +108,13 @@ func TestPRKind(t *testing.T) {
 	if x := (prKind{}).On(c, open, StepEvent{Kind: StepAccepted, By: "orchestrator", Text: "merged by hand"}).Exit; x == nil || x.By != "orchestrator" || x.Plain {
 		t.Errorf("accepted: %+v", x)
 	}
+	if x := (prKind{}).On(c, open, StepEvent{Kind: StepPassed, By: "ws", Text: "pull requests merged, in every repo"}).Exit; x == nil || !x.Plain {
+		t.Errorf("every run merged: %+v", x)
+	}
 
 	// Time: opening that was lost is done again, and a pull request GitHub
 	// has said nothing of waits there.
-	if next := (prKind{}).On(c, opening, StepEvent{Kind: StepTick, Now: now.Add(time.Minute)}); next.Phase != nil || next.Effects != nil {
+	if next := (prKind{}).On(c, opening, StepEvent{Kind: StepTick, Now: now.Add(time.Minute)}); !next.Unhandled() {
 		t.Errorf("opening, within its time: %+v", next)
 	}
 	late := now.Add(prOpenWithin + time.Second)
@@ -93,17 +122,34 @@ func TestPRKind(t *testing.T) {
 		!next.Phase.Yield.Until.Equal(late.Add(prOpenWithin)) || !slices.Equal(effectKinds(next.Effects), []string{EffectOpenPR}) {
 		t.Errorf("opening, past its time: %+v", next)
 	}
-	asking, _ := prPhase(PRStepAsking, "", now)
+	asking := prPhase(PRStepAsking, "", now)
 	if next := (prKind{}).On(c, asking, StepEvent{Kind: StepTick, Now: late}); next.Phase == nil || next.Phase.Name != PRStepOpen {
 		t.Errorf("asking, past its time: %+v", next)
 	}
-	if next := (prKind{}).On(c, open, StepEvent{Kind: StepTick, Now: late.Add(48 * time.Hour)}); next.Phase != nil {
+	if next := (prKind{}).On(c, open, StepEvent{Kind: StepTick, Now: late.Add(48 * time.Hour)}); !next.Unhandled() {
 		t.Errorf("open, however long: %+v", next)
 	}
 
-	// Adopted where its records show it stands.
-	c.Stand = PRStepRed
-	if p := (prKind{}).Adopt(c); p.Name != PRStepRed || p.Yield.Kind != YieldDo {
+	// Adopted where its record puts it.
+	if p := (prKind{}).Adopt(at(seen(SeenPR{Number: 5, Checks: "failure"}))); p.Name != PRStepRed || p.Yield.Kind != YieldDo {
 		t.Errorf("adopted as %+v", p)
+	}
+}
+
+// A pull request GitHub has said nothing of, once it's waited its time
+// for that, waits there: it isn't asked after again each time something
+// moves.
+func TestPRKind_AskingGivesWayOnce(t *testing.T) {
+	now := time.Date(2026, 11, 30, 12, 0, 0, 0, time.UTC)
+	m, st := yoursAt(t, "Open Pull Request\n   - in: `api`")
+	m.Capsules = []Capsule{{Repo: "api", Name: "fix", SeenPR: &SeenPR{Number: 5}}}
+	c := StepCtx{M: m, Step: st, Now: now, Capsules: []string{"api/fix"}}
+	open := prPhase(PRStepOpen, "", now)
+	if next := (prKind{}).On(c, open, StepEvent{Kind: StepMoved}); next.Phase != nil {
+		t.Errorf("moved, still nothing known: went to %+v", next.Phase)
+	}
+	m.Capsules[0].SeenPR.Checks = "failure"
+	if next := (prKind{}).On(c, open, StepEvent{Kind: StepMoved}); next.Phase == nil || next.Phase.Name != PRStepRed {
+		t.Errorf("moved, its checks failing: went to %+v", next.Phase)
 	}
 }

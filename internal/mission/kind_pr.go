@@ -4,9 +4,8 @@ import "time"
 
 // Open Pull Request, as a machine. What opens the pull request, writes
 // it, sends a capsule that won't merge back to its crew and reads what
-// GitHub says of it is ws's (ops' openPRStep, WatchPRs): each time one
-// of those has moved it, ws says where the step now stands, and its kind
-// keeps that as its phase. Its phases:
+// GitHub says of it is ws's (ops' openPRStep, WatchPRs): what those keep
+// on the mission's record is where the step is. Its phases:
 //
 //	opening      ws is opening the pull request, or pull requests
 //	writing      the PR writer is writing it, for ws to open
@@ -19,11 +18,13 @@ import "time"
 //	yours        ws asked you something of it (it couldn't be opened, a
 //	             review's wanted first, a draft is green)
 //
-// It's passed when the pull request merges, or by whoever accepts it.
+// But for opening, which only ws finishing it leaves, they're where the
+// mission's record puts the step (prRests), looked at again whenever
+// something around it moves. It's passed when the pull request merges,
+// or by whoever accepts it.
 type prKind struct{}
 
-// The phases of an Open Pull Request step, which are also where ws says
-// it stands (StepStood's Text).
+// The phases of an Open Pull Request step.
 const (
 	PRStepOpening = "opening"
 	PRStepWriting = "writing"
@@ -59,54 +60,93 @@ func PRStandOf(p SeenPR) string {
 	return PRStepReady
 }
 
-// prPhase is the phase a stand is, at now. who is the crew at work, for
+// prPhase is the phase named, at now. who is the crew at work, for
 // PRStepCrew.
-func prPhase(stand, who string, now time.Time) (StepPhase, bool) {
-	switch stand {
+func prPhase(name, who string, now time.Time) StepPhase {
+	switch name {
 	case PRStepOpening:
-		return StepPhase{Name: stand, Yield: busyYield(now.Add(prOpenWithin))}, true
+		return StepPhase{Name: name, Yield: busyYield(now.Add(prOpenWithin))}
 	case PRStepWriting:
-		return StepPhase{Name: stand, Yield: agentYield("PR writer", now.Add(prWriteWithin))}, true
+		return StepPhase{Name: name, Yield: agentYield("PR writer", now.Add(prWriteWithin))}
 	case PRStepCrew:
-		return StepPhase{Name: stand, Yield: agentYield(who, time.Time{})}, true
+		return StepPhase{Name: name, Yield: agentYield(who, time.Time{})}
 	case PRStepAsking:
-		return StepPhase{Name: stand, Yield: busyYield(now.Add(prOpenWithin))}, true
+		return StepPhase{Name: name, Yield: busyYield(now.Add(prOpenWithin))}
 	case PRStepOpen:
-		return StepPhase{Name: stand, Yield: outsideYield("GitHub")}, true
+		return StepPhase{Name: name, Yield: outsideYield("GitHub")}
 	case PRStepRed, PRStepReady:
-		return StepPhase{Name: stand, Yield: doYou}, true
-	case PRStepYours:
-		return StepPhase{Name: stand, Yield: askYou}, true
+		return StepPhase{Name: name, Yield: doYou}
 	}
-	return StepPhase{}, false
+	return StepPhase{Name: PRStepYours, Yield: askYou}
+}
+
+// prRests is where an Open Pull Request step rests, as the mission's
+// record puts it: asked of you, being written, crew at work in one of its
+// capsules, or as its pull request was last seen (PRStandOf), the most
+// pressing of several. With none of those, nothing's open and nothing
+// says why: it's yours.
+func prRests(c StepCtx) StepPhase {
+	m, n := c.M, c.Step.N
+	if _, asked := m.StepTask(n); asked {
+		return prPhase(PRStepYours, "", c.Now)
+	}
+	for _, p := range m.WritingPRs {
+		if p.Step == n {
+			return prPhase(PRStepWriting, "", p.Since)
+		}
+	}
+	in := func(capsule string) bool {
+		for _, at := range c.Capsules {
+			if at == capsule {
+				return true
+			}
+		}
+		return false
+	}
+	for _, cr := range m.Crew {
+		if in(cr.Capsule) && cr.Role == "" && cr.Ended == nil && !cr.HandedBack(m) {
+			return prPhase(PRStepCrew, cr.ID, c.Now)
+		}
+	}
+	rank := map[string]int{PRStepRed: 1, PRStepReady: 2, PRStepAsking: 3, PRStepOpen: 4}
+	stand := ""
+	for _, capsule := range m.Capsules {
+		seen := capsule.SeenPR
+		if !in(capsule.Repo+"/"+capsule.Name) || seen == nil || seen.Number == 0 || seen.Merged || seen.Closed {
+			continue
+		}
+		if at := PRStandOf(*seen); stand == "" || rank[at] < rank[stand] {
+			stand = at
+		}
+	}
+	return prPhase(stand, "", c.Now)
 }
 
 func (prKind) Enter(c StepCtx) Next {
-	p, _ := prPhase(PRStepOpening, "", c.Now)
+	p := prPhase(PRStepOpening, "", c.Now)
 	return Next{Phase: &p, Effects: []Effect{{Kind: EffectOpenPR, Text: c.Done}}}
 }
 
-func (prKind) Adopt(c StepCtx) StepPhase {
-	p, ok := prPhase(c.Stand, c.StandWho, c.Now)
-	if !ok {
-		p, _ = prPhase(PRStepYours, "", c.Now)
-	}
-	return p
-}
+func (prKind) Adopt(c StepCtx) StepPhase { return prRests(c) }
 
 func (prKind) On(c StepCtx, p StepPhase, e StepEvent) Next {
 	switch e.Kind {
-	case StepStood:
-		next, ok := prPhase(e.Text, e.By, c.Now)
-		if !ok {
-			// Nothing's open, being written or asked: it couldn't be
-			// opened, and nothing says so but this. It's yours.
-			next, _ = prPhase(PRStepYours, "", c.Now)
+	case StepMoved:
+		// Something around it moved. While ws is opening it, that's what
+		// it waits on; else it's where it now rests.
+		if p.Name == PRStepOpening {
+			return Next{}
 		}
-		if next.Name == p.Name && next.Yield.Who == p.Yield.Who {
-			return Next{} // where it was
+		rests := prRests(c)
+		if p.Name == PRStepOpen && rests.Name == PRStepAsking {
+			// GitHub still hasn't said how it stands, and it's waited
+			// its time for that already: it waits there.
+			return Next{}
 		}
-		return Next{Phase: &next}
+		return to(p, rests)
+	case StepPROpened:
+		// ws has opened it, or tried: where that leaves it.
+		return to(p, prRests(c))
 	case StepPRMerged:
 		return Next{Exit: &StepExit{By: "ws", Why: e.Text + "'s pull request merged", Settled: "pull request merged", Plain: true,
 			After: []Effect{{Kind: EffectUnask}}}}
@@ -123,11 +163,11 @@ func (prKind) On(c StepCtx, p StepPhase, e StepEvent) Next {
 		switch p.Name {
 		case PRStepOpening:
 			// Opening it was lost (ws went while it was): open it again.
-			again, _ := prPhase(PRStepOpening, "", e.Now)
+			again := prPhase(PRStepOpening, "", e.Now)
 			return Next{Phase: &again, Effects: []Effect{{Kind: EffectOpenPR}}}
 		case PRStepAsking:
 			// GitHub's said nothing of it in a while: it waits there.
-			open, _ := prPhase(PRStepOpen, "", e.Now)
+			open := prPhase(PRStepOpen, "", e.Now)
 			return Next{Phase: &open}
 		}
 	}

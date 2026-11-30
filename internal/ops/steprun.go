@@ -57,7 +57,7 @@ func heldWhy(st mission.StageState) string { return st.HeldWhy() }
 // call: in repos, one run in each, for a step that runs in several. For
 // the orchestrator, and you. It says what it did.
 func (w *Workspace) StartStep(slug string, repos []string, by Actor) (string, error) {
-	defer w.stood(slug)
+	defer w.moved(slug)
 	if by.Kind == Crew || by.Kind == WS {
 		return "", refused("not-yours", "the orchestrator, or the user, starts a step that waits for a call")
 	}

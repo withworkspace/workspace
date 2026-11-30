@@ -227,7 +227,7 @@ func TestAdvance_OpenPullRequest(t *testing.T) {
 		t.Errorf("waiting for review = %+v", p)
 	}
 	// Said again where it stands (the daemon, each minute), it stays.
-	w.stood("cache")
+	w.moved("cache")
 	if p := phaseOf(t, w, 1); p.Epoch != 2 {
 		t.Errorf("stood again = %+v", p)
 	}

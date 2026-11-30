@@ -420,7 +420,7 @@ func (w *Workspace) Brief(slug string, by Actor) (string, error) {
 
 // StopCrew hangs up a mission's running crew, in the daemon that holds it.
 func (w *Workspace) StopCrew(slug, id string, by Actor) (string, error) {
-	defer w.stood(slug)
+	defer w.moved(slug)
 	m, err := w.load(slug)
 	if err != nil {
 		return "", err

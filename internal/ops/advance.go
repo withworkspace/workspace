@@ -5,9 +5,9 @@ import (
 	"fmt"
 	"slices"
 	"strings"
-	"time"
 
 	"github.com/withworkspace/workspace/internal/execlog"
+	"github.com/withworkspace/workspace/internal/job"
 	"github.com/withworkspace/workspace/internal/mission"
 )
 
@@ -75,129 +75,19 @@ func (w *Workspace) machineStep(slug string) (m *mission.Mission, st mission.Sta
 // stepCtx is what a kind reads of step st as an event reaches it.
 func (w *Workspace) stepCtx(m *mission.Mission, st mission.StageState) mission.StepCtx {
 	c := mission.StepCtx{M: m, Step: st, Now: w.now(), OrchestratorOn: w.Config().OrchestratorEnabled()}
-	c.Stand, c.StandWho, c.StandUntil = w.stand(m, st)
+	if st.Step.Type == mission.StepOpenPR {
+		c.Capsules = w.stepCapsules(m, st)
+	}
 	return c
 }
 
-// stand is where step st stands, as the mission's records show it, for a
-// kind whose phase follows what ws does at it: an Open Pull Request step
-// (prStand), and a step crew do (crewStand). "" for any other.
-func (w *Workspace) stand(m *mission.Mission, st mission.StageState) (stand, who string, until time.Time) {
-	if st.Held() {
-		// Whose call it is to start it: the orchestrator's while it's
-		// looking, else yours.
-		if r := m.Orchestrating; r != nil && w.now().Before(r.Until) {
-			return mission.HeldDeciding, "", r.Until
-		}
-		return mission.HeldYours, "", time.Time{}
-	}
-	switch st.Step.Type {
-	case mission.StepOpenPR:
-		stand, who = w.prStand(m, st)
-	case mission.StepWork, mission.StepVerify:
-		return w.crewStand(m, st)
-	}
-	return stand, who, until
-}
-
-// crewStand is where a step crew do stands, as the mission's records show
-// it, the most telling of what's so: ws checking it, starting its crew,
-// crew at work, the orchestrator looking, crew waiting on you, something
-// asked of you at it, crew queued, a question beside it, a wait outside;
-// or nobody on it at all (mission.CrewStepIdle). who is who's at it, and
-// until when their turn must be over by, where something says.
-func (w *Workspace) crewStand(m *mission.Mission, st mission.StageState) (stand, who string, until time.Time) {
-	now := w.now()
-	brief, _ := w.Missions.ReadBrief(m.Slug)
-	if cur, _, ok := m.UncheckedDone(brief); ok && cur.N == st.N {
-		if c := m.Checking; c != nil && c.Step == st.N {
-			if c.Judging() {
-				return mission.CrewStepChecking, firstNonEmpty(c.Judge, "judge"), c.Until
-			}
-			return mission.CrewStepChecking, "", c.Until
-		}
-		return mission.CrewStepChecking, "", time.Time{}
-	}
-	if m.Launching != nil {
-		return mission.CrewStepStarting, "", time.Time{}
-	}
-	snap := mission.Snapshot{M: m, Now: now}
-	waits := ""
-	for _, c := range m.Crew {
-		if c.Role == mission.RoleBriefing {
-			continue
-		}
-		switch state, _ := snap.Crew(c); state {
-		case mission.CrewWorking:
-			return mission.CrewStepWorking, c.ID, time.Time{}
-		case mission.CrewStarting:
-			stand, who = mission.CrewStepStarting, c.ID
-		case mission.CrewAsks, mission.CrewPermission, mission.CrewWaiting:
-			waits = c.ID
-		}
-	}
-	if stand != "" {
-		return stand, who, time.Time{}
-	}
-	if r := m.Orchestrating; r != nil && now.Before(r.Until) {
-		return mission.CrewStepDeciding, "", r.Until
-	}
-	switch _, asked := m.StepTask(st.N); {
-	case waits != "":
-		return mission.CrewStepCrew, waits, time.Time{}
-	case asked:
-		return mission.CrewStepYours, "", time.Time{}
-	case m.Dispatch != nil:
-		return mission.CrewStepQueued, "", time.Time{}
-	case m.Asking() != nil:
-		return mission.CrewStepAsked, "", time.Time{}
-	case m.Waiting != nil:
-		return mission.CrewStepWaiting, m.Waiting.Text, time.Time{}
-	}
-	return mission.CrewStepIdle, "", time.Time{}
-}
-
-// prStand is where the Open Pull Request step st stands, as the mission's
-// records show it: asked of you, being written, crew at work in its
-// capsule, or as its pull request was last seen (mission.PRStandOf), the
-// most pressing of several. "" when none of those: nothing's open, and
-// nothing says why. who is the crew at work.
-func (w *Workspace) prStand(m *mission.Mission, st mission.StageState) (stand, who string) {
-	if _, asked := m.StepTask(st.N); asked {
-		return mission.PRStepYours, ""
-	}
-	for _, p := range m.WritingPRs {
-		if p.Step == st.N {
-			return mission.PRStepWriting, ""
-		}
-	}
-	capsules := w.stepCapsules(m, st)
-	for _, c := range m.Crew {
-		if slices.Contains(capsules, c.Capsule) && c.Role == "" && c.Ended == nil && !c.HandedBack(m) {
-			return mission.PRStepCrew, c.ID
-		}
-	}
-	rank := []string{mission.PRStepRed, mission.PRStepReady, mission.PRStepAsking, mission.PRStepOpen}
-	for _, capsule := range capsules {
-		seen := seenOf(m, capsule)
-		if seen == nil || seen.Number == 0 || seen.Merged || seen.Closed {
-			continue
-		}
-		at := mission.PRStandOf(*seen)
-		if stand == "" || slices.Index(rank, at) < slices.Index(rank, stand) {
-			stand = at
-		}
-	}
-	return stand, ""
-}
-
-// stood says where the step the mission is at now stands, to its kind,
-// for a kind whose phase follows what ws does at it (stand): after ws has
-// opened its pull request or read what GitHub says of it, started its
-// crew, checked it, had the orchestrator look, or been told something by
-// its crew.
-func (w *Workspace) stood(slug string) {
-	m, st, _, _, _, ok := w.machineStep(slug)
+// moved tells the step the mission is at that something around it moved
+// (crew started, stopped or told something; a question asked or answered;
+// its pull request seen to stand differently), for a kind whose phases
+// rest where the mission's record puts them: it looks at where that is
+// now. Nothing for a kind that's moved only by what happens at it.
+func (w *Workspace) moved(slug string) {
+	_, st, _, _, _, ok := w.machineStep(slug)
 	if !ok {
 		return
 	}
@@ -207,14 +97,100 @@ func (w *Workspace) stood(slug string) {
 	default:
 		return
 	}
-	stand, who, until := w.stand(m, st)
-	_, err := w.advance(slug, st.N, mission.StepEvent{Kind: mission.StepStood, Text: stand, By: who, Until: until}, AsWS)
-	w.stepFailed(slug, st.N, "keep where it stands at", err)
+	_, err := w.advance(slug, st.N, mission.StepEvent{Kind: mission.StepMoved}, AsWS)
+	w.stepFailed(slug, st.N, "keep where it rests at", err)
 }
 
-// Stood is stood, for what moves a mission from outside ops (the daemon,
-// as crew's sessions end).
-func (w *Workspace) Stood(slug string) { w.stood(slug) }
+// Moved is moved, for what moves a mission from outside ops (crew's own
+// hooks, the daemon's sessions).
+func (w *Workspace) Moved(slug string) { w.moved(slug) }
+
+// crewStep is the step the mission is at, when it's one crew do (Work or
+// Verify) that's been started.
+func (w *Workspace) crewStep(slug string) (*mission.Mission, mission.StageState, bool) {
+	m, st, _, _, _, ok := w.machineStep(slug)
+	if !ok || st.Held() || st.Step.Type != mission.StepWork && st.Step.Type != mission.StepVerify {
+		return m, st, false
+	}
+	return m, st, true
+}
+
+// checkedFacts is a round of step n's checks with what's so around it,
+// for its kind to say what follows (mission's crewKind): how many rounds
+// have come round where it ran, whether the step could be passed now,
+// and whether the work is still what was checked. bundle is the
+// verifier's, for a Verify step.
+func (w *Workspace) checkedFacts(slug string, n int, round mission.CheckRound, bundle string) *mission.Checked {
+	max := w.Config().MaxRounds()
+	f := &mission.Checked{Round: round, Bundle: bundle, MaxRounds: max, MaxKey: guaranteeMaxRounds(max).Key}
+	m, err := w.Missions.Load(slug)
+	if err != nil {
+		return f
+	}
+	cur, ok := currentStep(w.Missions, m)
+	if !ok || cur.N != n {
+		return f
+	}
+	_, f.Instance = cur.Instance(round.Capsule)
+	// Rounds count where they ran: a step in several repos has its own in
+	// each.
+	rounds := 0
+	if cur.Record != nil {
+		for _, r := range cur.Record.Checks {
+			if r.Capsule == round.Capsule {
+				rounds++
+			}
+		}
+	}
+	f.Round.N = maxInt(rounds, 1)
+	if err := w.acceptAllowed(m); err != nil {
+		f.Blocked = err.Error()
+	}
+	brief, _ := w.Missions.ReadBrief(slug)
+	if _, id, ok := m.UncheckedDone(brief); ok {
+		f.DoneAgain = id
+	}
+	if c, ok := m.CrewByID(round.Crew); ok && c.Ended == nil {
+		f.Running, f.InTurn = true, c.InTurnSinceDone()
+	}
+	if head := w.capsuleHead(round.Capsule); round.Commit != "" && head != "" && head != round.Commit {
+		f.Moved = fmt.Sprintf("%s now at %s, checks ran at %s", round.Capsule, shortCommit(head), shortCommit(round.Commit))
+	}
+	if t, open := m.StepTask(n); open && t.Verb == mission.TaskChecks {
+		f.Asked = true
+	}
+	f.Cant = checkList(f.Round.With(mission.CheckCantTell))
+	if cur.Step.Type == mission.StepVerify {
+		if worker, ok := workCrew(m, cur, round.Capsule); ok {
+			f.Worker = worker.ID
+		}
+		return f
+	}
+	f.Shown = w.checksShownBy(slug, n, round.Crew)
+	// You've said of its checks already where you approved every bundle
+	// that shows them, and the work is as it was when they were handed
+	// over. A step that runs in several repos passes run by run.
+	if len(cur.Instances()) == 0 {
+		states, _ := m.StageProgress(brief)
+		looks := m.ChecksLooks(states, n)
+		for _, l := range looks {
+			b, ok := m.Bundle(l.Bundle)
+			if !ok || !l.Approved || w.bundleMovedOn(b) {
+				f.Approved = nil
+				break
+			}
+			f.Approved = append(f.Approved, b.ID)
+		}
+	}
+	return f
+}
+
+func maxInt(a, b int) int {
+	if a > b {
+		return a
+	}
+	return b
+}
 
 // enterCtx is what a kind reads of step st as the mission reaches it: what
 // stepCtx has, and what only its first words need (what the crew before
@@ -296,7 +272,7 @@ func (w *Workspace) advance(slug string, n int, e mission.StepEvent, by Actor) (
 	}
 	// An event's effects may come to another (a look's results), a few
 	// deep at most.
-	for range 4 {
+	for i := range 6 {
 		if e.Now.IsZero() {
 			e.Now = w.now()
 		}
@@ -304,6 +280,11 @@ func (w *Workspace) advance(slug string, n int, e mission.StepEvent, by Actor) (
 		// it's what's so around the step, not the step itself.
 		m, st, _, _, _, ok := w.machineStep(slug)
 		if !ok || st.N != n {
+			if i > 0 {
+				// What the event came to passed the step: nothing more
+				// to put to it.
+				return out, nil
+			}
 			return out, errStepMoved
 		}
 		facts := w.stepCtx(m, st)
@@ -334,6 +315,8 @@ func (w *Workspace) advance(slug string, n int, e mission.StepEvent, by Actor) (
 			return next.Phase, nil
 		})
 		switch {
+		case errors.Is(err, mission.ErrStageMoved) && i > 0:
+			return out, nil
 		case errors.Is(err, mission.ErrStageMoved):
 			return out, errStepMoved
 		case errors.Is(err, mission.ErrNotForPhase), errors.Is(err, errUnhandled):
@@ -387,6 +370,11 @@ func (w *Workspace) follow(slug string, st mission.StageState, next mission.Next
 	}
 	if x.Plain || x.By == AsWS.By() {
 		said, err := w.tryPassStep(slug, st.N, x.By, x.Why, st.Step.Type)
+		if err != nil && x.OrElse != nil {
+			// Its kind's to say what follows a pass that failed.
+			f := w.checkedFacts(slug, st.N, x.OrElse.Round, x.OrElse.Bundle)
+			return &mission.StepEvent{Kind: mission.StepPassFailed, Text: err.Error(), Checked: f}, nil
+		}
 		if err != nil {
 			return nil, err
 		}
@@ -462,7 +450,11 @@ func (w *Workspace) effect(slug string, st mission.StageState, f mission.Effect,
 			return nil, wrap(err)
 		}
 	case mission.EffectWake:
-		w.Notify(slug, mission.OrchestratorEvent{Trigger: f.Text})
+		// Taken, the step's told as its run's marked (Notify). Not taken,
+		// its kind's told so: something else has to follow.
+		if !w.Notify(slug, mission.OrchestratorEvent{Crew: f.Who, Trigger: f.Text}) {
+			return &mission.StepEvent{Kind: mission.StepWoke, Text: f.Text, Checked: f.Checked}, nil
+		}
 	case mission.EffectSendBack:
 		said, err := w.SendBack(slug, st.N, actorBy(f.By))
 		if err != nil {
@@ -483,33 +475,109 @@ func (w *Workspace) effect(slug string, st mission.StageState, f mission.Effect,
 			return nil, wrap(err)
 		}
 		out.Said = w.holdStep(m, f.Text, st)
-		if m, err = w.Missions.Load(slug); err != nil {
-			return nil, wrap(err)
-		}
-		stand, who, until := w.stand(m, st)
-		return &mission.StepEvent{Kind: mission.StepStood, Text: stand, By: who, Until: until}, nil
+		return &mission.StepEvent{Kind: mission.StepMoved}, nil
 	case mission.EffectStartCrew:
 		m, err := w.Missions.Load(slug)
 		if err != nil {
 			return nil, wrap(err)
 		}
+		was := map[string]bool{}
+		for _, c := range m.Crew {
+			was[c.ID] = true
+		}
 		out.Said = w.startStage(m, st)
 		if m, err = w.Missions.Load(slug); err != nil {
 			return nil, wrap(err)
 		}
-		stand, who, until := w.stand(m, st)
-		return &mission.StepEvent{Kind: mission.StepStood, Text: stand, By: who, Until: until}, nil
+		// How it came out, as the record now shows: crew that weren't
+		// there before, crew queued for this step, or you asked at it.
+		e := &mission.StepEvent{Kind: mission.StepStarted, Text: mission.StartFailed, Said: out.Said}
+		_, asked := m.StepTask(st.N)
+		switch {
+		case m.Dispatch != nil && (m.Dispatch.Stage == st.N || m.Dispatch.Stage == 0):
+			e.Text = mission.StartQueued
+		case asked:
+			e.Text = mission.StartAsked
+		}
+		for _, c := range m.Crew {
+			if !was[c.ID] && c.Role != mission.RoleBriefing && c.Ended == nil {
+				e.Text, e.Who = mission.StartLaunched, c.ID
+			}
+		}
+		return e, nil
+	case mission.EffectRunChecks:
+		// In the workspace's daemon, as a job, where there is one: what
+		// they come to reaches the kind from there (RunChecks).
+		if w.start(job.Job{Kind: job.Check, Mission: slug, ID: f.Who}) {
+			out.Said = fmt.Sprintf("ws runs step %d's checks", st.N)
+			return nil, nil
+		}
+		said, err := w.RunChecks(slug, f.Who)
+		if err != nil {
+			out.Said = "couldn't run its checks: " + err.Error()
+			return nil, nil
+		}
+		out.Said = said
+	case mission.EffectRecheck:
+		m, err := w.Missions.Load(slug)
+		if err != nil {
+			return nil, wrap(err)
+		}
+		cur, ok := currentStep(w.Missions, m)
+		if !ok || cur.N != st.N {
+			return nil, nil
+		}
+		round, ok := cur.Record.LatestChecks()
+		if !ok {
+			return nil, nil
+		}
+		return &mission.StepEvent{Kind: mission.StepChecked, Checked: w.checkedFacts(slug, st.N, round, "")}, nil
+	case mission.EffectLog:
+		w.Missions.AppendLog(slug, mission.Event{Kind: mission.EventNote, Crew: "ws", Text: f.Text}) //nolint:errcheck // a note
+	case mission.EffectTellCrew:
+		_, err := w.Say(slug, f.Who, f.Text, AsWS)
+		return &mission.StepEvent{Kind: mission.StepToldCrew, OK: err == nil, Checked: f.Checked}, nil
+	case mission.EffectStepUp:
+		said, ok := "", false
+		if f.Checked != nil {
+			said, ok = w.stepUp(slug, st.N, f.Checked.Round)
+		}
+		return &mission.StepEvent{Kind: mission.StepUpTried, OK: ok, Said: said, Checked: f.Checked}, nil
+	case mission.EffectInstanceDone:
+		m, err := w.Missions.Load(slug)
+		if err != nil {
+			return nil, wrap(err)
+		}
+		if cur, ok := currentStep(w.Missions, m); ok && cur.N == st.N {
+			out.Said = w.instanceDone(slug, cur, f.Text, f.By, f.Why)
+		}
+		return &mission.StepEvent{Kind: mission.StepSettled}, nil
+	case mission.EffectSendBackWork:
+		e := &mission.StepEvent{Kind: mission.StepSentBack, Checked: f.Checked}
+		m, err := w.Missions.Load(slug)
+		if err != nil {
+			return nil, wrap(err)
+		}
+		cur, at := currentStep(w.Missions, m)
+		worker, ok := m.CrewByID(f.Who)
+		if !at || cur.N != st.N || !ok || f.Checked == nil {
+			e.Text = "the mission moved on"
+			return e, nil
+		}
+		said, err := w.sendBackVerify(m, cur, f.Checked.Round, worker, AsWS)
+		if err != nil {
+			e.Text = err.Error()
+			return e, nil
+		}
+		e.OK, e.Said = true, said
+		return e, nil
 	case mission.EffectOpenPR:
 		m, err := w.Missions.Load(slug)
 		if err != nil {
 			return nil, wrap(err)
 		}
 		out.Said = w.openPRStep(m, st, f.Text)
-		if m, err = w.Missions.Load(slug); err != nil {
-			return nil, wrap(err)
-		}
-		stand, who, _ := w.stand(m, st)
-		return &mission.StepEvent{Kind: mission.StepStood, Text: stand, By: who}, nil
+		return &mission.StepEvent{Kind: mission.StepPROpened}, nil
 	case mission.EffectUnask:
 		logFailed(w.Missions.Ask(slug, "", "ws"))
 	case mission.EffectAskPlanner:

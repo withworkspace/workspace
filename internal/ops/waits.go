@@ -227,7 +227,7 @@ func (w *Workspace) CheckWaits() []string {
 func (w *Workspace) tickStep(m *mission.Mission, st mission.StageState) {
 	// A step whose phase follows what ws does at it is said again where
 	// it stands: whatever moved it without saying so is caught up with.
-	w.stood(m.Slug)
+	w.moved(m.Slug)
 	_, _, _, p, _, ok := w.machineStep(m.Slug)
 	if !ok {
 		return
