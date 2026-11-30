@@ -1,6 +1,9 @@
 package mission
 
-import "time"
+import (
+	"errors"
+	"time"
+)
 
 // Step kinds as machines. A kind of step that's one says, as a table,
 // what phase a step of it is in and what follows from what happens there:
@@ -248,35 +251,40 @@ func (s StageState) Phase() *StepPhase {
 	return s.Record.Phase
 }
 
-// SetPhase keeps step n's phase, as its kind gave it: its epoch is the
-// one after the phase it leaves. was is the epoch the caller read (0 for
-// none kept): a step that's moved on, or whose phase changed meanwhile,
-// is left as it is (ErrStageMoved).
-func (s Store) SetPhase(slug string, n, was int, p StepPhase) (StepPhase, error) {
+// ErrNotForPhase is an event made for a phase the step has since left.
+var ErrNotForPhase = errors.New("the step has left the phase that was for")
+
+// AtStep runs decide on step n of the mission's plan, inside one write of
+// its record, and keeps the phase decide gives back (nil: it stays) as
+// the step's next, its epoch the one after. decide is given the mission
+// and the step as they stand in that write, so what it decides is
+// decided on what's so, and nothing else moves the step between its
+// deciding and its phase being kept. ErrStageMoved where the mission
+// isn't at step n any more; decide's own error leaves the record as it
+// was.
+func (s Store) AtStep(slug string, n int, decide func(m *Mission, st StageState) (*StepPhase, error)) error {
 	brief, _ := s.ReadBrief(slug)
 	_, err := s.Update(slug, func(m *Mission) error {
 		states, _ := m.StageProgress(brief)
 		st, err := PickStage(states, n)
-		if err != nil {
+		if err != nil || !st.Current {
+			return ErrStageMoved
+		}
+		next, err := decide(m, st)
+		if err != nil || next == nil {
 			return err
 		}
-		if !st.Current {
-			return ErrStageMoved
-		}
+		p := *next
 		r := recordFor(m, m.Route(brief), st.Stage)
-		at := 0
+		p.Epoch = 1
 		if r.Phase != nil {
-			at = r.Phase.Epoch
+			p.Epoch = r.Phase.Epoch + 1
 		}
-		if at != was {
-			return ErrStageMoved
-		}
-		p.Epoch = at + 1
 		if p.Since.IsZero() {
 			p.Since = now()
 		}
 		r.Phase = &p
 		return nil
 	})
-	return p, err
+	return err
 }

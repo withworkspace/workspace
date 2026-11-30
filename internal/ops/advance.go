@@ -237,17 +237,29 @@ func (w *Workspace) enterCtx(m *mission.Mission, done string, st mission.StageSt
 // phase it begins in is kept, and what its kind asks for is done. It says
 // what it did.
 func (w *Workspace) enterStep(m *mission.Mission, done string, st mission.StageState) string {
-	kind, ok := mission.KindFor(st)
-	if !ok {
+	if _, ok := mission.KindFor(st); !ok {
 		return ""
 	}
-	kept := 0
-	if p := st.Phase(); p != nil {
-		kept = p.Epoch // reached again (you going on at it): it begins again
+	facts := w.enterCtx(m, done, st)
+	var next mission.Next
+	err := w.Missions.AtStep(m.Slug, st.N, func(m *mission.Mission, at mission.StageState) (*mission.StepPhase, error) {
+		kind, ok := mission.KindFor(at)
+		if !ok {
+			return nil, mission.ErrStageMoved
+		}
+		c := facts
+		c.M, c.Step = m, at
+		next, st = kind.Enter(c), at
+		return next.Phase, nil
+	})
+	switch {
+	case errors.Is(err, mission.ErrStageMoved):
+		return fmt.Sprintf("step %d was passed as it was reached", st.N)
+	case err != nil:
+		return fmt.Sprintf("could not begin step %d: %v", st.N, err)
 	}
-	next := kind.Enter(w.enterCtx(m, done, st))
 	var out Advanced
-	follows, err := w.follow(m.Slug, st, kept, next, AsWS, &out)
+	follows, err := w.follow(m.Slug, st, next, &out)
 	if err != nil {
 		return err.Error()
 	}
@@ -265,61 +277,87 @@ func (w *Workspace) enterStep(m *mission.Mission, done string, st mission.StageS
 	return out.Said
 }
 
+// errUnhandled is an answer the step's kind had nothing to say of.
+var errUnhandled = errors.New("not the kind's to act on")
+
 // advance puts an event at step n to its kind, for by, and follows what
-// comes of it. errStepMoved where the mission isn't at step n (it's been
-// passed meanwhile), or its kind isn't a machine; an event made for a
-// phase the step has since left (Epoch) is dropped, and comes to nothing.
+// comes of it. What the kind decides, it decides on the step as it stands
+// in the same write that keeps its phase (mission.Store.AtStep): nothing
+// else moves the step between the two, so no event is lost to another's.
+// errStepMoved where the mission isn't at step n (it's been passed
+// meanwhile), or its kind isn't a machine; an event made for a phase the
+// step has since left (Epoch) is dropped, and comes to nothing.
 func (w *Workspace) advance(slug string, n int, e mission.StepEvent, by Actor) (Advanced, error) {
 	var out Advanced
+	if e.By == "" {
+		e.By = by.By()
+	}
 	// An event's effects may come to another (a look's results), a few
 	// deep at most.
 	for range 4 {
-		m, st, kind, p, kept, ok := w.machineStep(slug)
-		if !ok || st.N != n {
-			return out, errStepMoved
-		}
-		if e.Epoch != 0 && e.Epoch != kept {
-			return out, nil
-		}
-		if e.By == "" {
-			e.By = by.By()
-		}
 		if e.Now.IsZero() {
 			e.Now = w.now()
 		}
-		next := kind.On(w.stepCtx(m, st), p, e)
-		if next.Unhandled() && e.Kind == mission.StepAnswered {
+		// What the kind reads of the workspace is read before the write:
+		// it's what's so around the step, not the step itself.
+		m, st, _, _, _, ok := w.machineStep(slug)
+		if !ok || st.N != n {
+			return out, errStepMoved
+		}
+		facts := w.stepCtx(m, st)
+		var next mission.Next
+		err := w.Missions.AtStep(slug, n, func(m *mission.Mission, at mission.StageState) (*mission.StepPhase, error) {
+			kind, ok := mission.KindFor(at)
+			if !ok {
+				return nil, mission.ErrStageMoved
+			}
+			c := facts
+			c.M, c.Step = m, at
+			p, kept := kind.Adopt(c), 0
+			if k := at.Phase(); k != nil {
+				p, kept = *k, k.Epoch
+			}
+			if e.Epoch != 0 && e.Epoch != kept {
+				return nil, mission.ErrNotForPhase
+			}
+			next, st = kind.On(c, p, e), at
+			if next.Unhandled() && e.Kind == mission.StepAnswered {
+				return nil, errUnhandled
+			}
+			if kept == 0 && next.Phase == nil && next.Exit == nil {
+				// Reached before phases were kept, and staying where its
+				// kind adopted it: that's kept from now.
+				next.Phase = &p
+			}
+			return next.Phase, nil
+		})
+		switch {
+		case errors.Is(err, mission.ErrStageMoved):
+			return out, errStepMoved
+		case errors.Is(err, mission.ErrNotForPhase), errors.Is(err, errUnhandled):
 			return out, nil
+		case err != nil:
+			return out, wrap(err)
 		}
 		out.Handled = true
-		if kept == 0 && next.Phase == nil && next.Exit == nil {
-			// Reached before phases were kept, and staying where its kind
-			// adopted it: that's kept from now.
-			next.Phase = &p
-		}
-		follows, err := w.follow(slug, st, kept, next, by, &out)
+		follows, err := w.follow(slug, st, next, &out)
 		if err != nil || follows == nil {
 			return out, err
 		}
 		e = *follows
+		if e.By == "" {
+			e.By = by.By()
+		}
 	}
 	return out, nil
 }
 
-// follow does what a kind said follows: keeps the step's phase, does each
-// thing asked for, and passes the step where it's leaving. It gives back
+// follow does what a kind said follows, its phase kept already: each
+// thing asked for, and passing the step where it's leaving. It gives back
 // the event that came of what it did, if one did.
-func (w *Workspace) follow(slug string, st mission.StageState, kept int, next mission.Next, by Actor, out *Advanced) (*mission.StepEvent, error) {
+func (w *Workspace) follow(slug string, st mission.StageState, next mission.Next, out *Advanced) (*mission.StepEvent, error) {
 	if next.Said != "" {
 		out.Said = next.Said
-	}
-	if next.Phase != nil {
-		if _, err := w.Missions.SetPhase(slug, st.N, kept, *next.Phase); err != nil {
-			if errors.Is(err, mission.ErrStageMoved) {
-				return nil, nil // moved on, or moved by someone else, meanwhile
-			}
-			return nil, wrap(err)
-		}
 	}
 	var follows *mission.StepEvent
 	for _, f := range next.Effects {

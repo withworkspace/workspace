@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -117,7 +118,7 @@ func TestAdvance_ALostLookIsMadeAgain(t *testing.T) {
 	clock := time.Now()
 	w.opts.Now = func() time.Time { return clock }
 	lost := mission.StepPhase{Name: mission.WaitConfirming, Yield: mission.Yield{Kind: mission.YieldBusy, Who: "ws", Until: clock.Add(5 * time.Minute)}, By: "you", Text: "Done: tagged v2"}
-	if _, err := w.Missions.SetPhase("cache", 2, 1, lost); err != nil {
+	if err := w.Missions.AtStep("cache", 2, func(*mission.Mission, mission.StageState) (*mission.StepPhase, error) { return &lost, nil }); err != nil {
 		t.Fatal(err)
 	}
 	os.WriteFile(filepath.Join(w.Root(), "released"), nil, 0o644)
@@ -308,5 +309,44 @@ func TestAdvance_ChecksMetPassAWorkStep(t *testing.T) {
 	// The step after has its phase kept from when it was reached.
 	if _, st, _, p, kept, ok := w.machineStep("cache"); !ok || st.N != 2 || kept == 0 {
 		t.Errorf("step %d = %+v (kept %d, %v)", st.N, p, kept, ok)
+	}
+}
+
+// What a kind decides, it decides in the write that keeps its phase: an
+// answer isn't lost to whatever else is moving the step at that moment.
+func TestAdvance_AnEventIsntLostToAnothers(t *testing.T) {
+	w, _, _ := atWait(t, "   - on: you\n   - check: `test -f released` passes\n")
+	os.WriteFile(filepath.Join(w.Root(), "released"), nil, 0o644)
+	task := mustLoad(t, w, "cache").Asking().N
+
+	// Others moving its phase, as fast as they can, while you answer.
+	stop := make(chan struct{})
+	var others sync.WaitGroup
+	for range 8 {
+		others.Add(1)
+		go func() {
+			defer others.Done()
+			for {
+				select {
+				case <-stop:
+					return
+				default:
+				}
+				w.Missions.AtStep("cache", 2, func(_ *mission.Mission, st mission.StageState) (*mission.StepPhase, error) { //nolint:errcheck // passed meanwhile
+					p := *st.Phase()
+					p.Since = time.Time{}
+					return &p, nil
+				})
+			}
+		}()
+	}
+	a, err := w.AnswerTask("cache", task, AsYou, "Done: tagged v2")
+	close(stop)
+	others.Wait()
+	if err != nil || a.Next != "started step 3: c1 in frontend/two" {
+		t.Fatalf("answering while others moved it: %+v, %v", a, err)
+	}
+	if st := stepOf(t, w, 2); !st.Accepted() || st.Record.AcceptedBy != "you" {
+		t.Errorf("step 2 = %+v", st.Record)
 	}
 }
