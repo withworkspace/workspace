@@ -13,9 +13,9 @@ func read(mission, crew string, d int) Read {
 	return Read{Mission: mission, Crew: crew, Repo: "api", HandedOff: day(d), At: day(d).Add(time.Minute)}
 }
 
-// A lesson one crew ran into is a note; a second crew makes it a
-// recommendation, once. Reading the same crew's handoff again counts
-// nothing twice.
+// A lesson one mission's crew ran into is a note, however many of them;
+// crew in a second mission make it a recommendation, once. Reading the
+// same crew's handoff again counts nothing twice.
 func TestKeep_ANoteThenARecommendation(t *testing.T) {
 	root := t.TempDir()
 	storetest.Own(t, root)
@@ -35,13 +35,22 @@ func TestKeep_ANoteThenARecommendation(t *testing.T) {
 		t.Fatalf("read again = %+v, %v", again, err)
 	}
 
+	// The next crew in the same mission, who read c1's handoff: still a note.
+	echo, err := Keep(root, read("cache", "c2", 17), []Found{{Same: id, Said: "Ran it with WS_CREW unset, as c1 said."}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(echo) != 1 || echo[0].Recommended || echo[0].Lesson.Crew != 2 || echo[0].Lesson.Missions != 1 || echo[0].Lesson.IsRecommended() {
+		t.Fatalf("same mission = %+v", echo)
+	}
+
 	second := Found{Same: id, Said: "`go test ./...` fails in crew: run it as `env -u WS_CREW`.", Change: "Have the test clear WS_CREW and WS_MISSION."}
 	ch, err = Keep(root, read("plugins", "c6", 18), []Found{second})
 	if err != nil {
 		t.Fatal(err)
 	}
 	l := ch[0].Lesson
-	if !ch[0].Recommended || ch[0].New || l.Crew != 2 || l.Missions != 2 || !l.LastSeen.Equal(day(18)) {
+	if !ch[0].Recommended || ch[0].New || l.Crew != 3 || l.Missions != 2 || !l.LastSeen.Equal(day(18)) {
 		t.Fatalf("second = %+v", ch[0])
 	}
 	if l.Change != "Have the test clear WS_CREW and WS_MISSION." || l.Seen[0].Mission != "plugins" {

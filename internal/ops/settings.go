@@ -524,7 +524,7 @@ func settingDefs(root string) []struct {
 			func(l *config.LocalConfig) *string { return &l.Notifications.WS }),
 		notifySetting("automations", "Automations", "What an automation of yours says, or that one couldn't run.",
 			func(l *config.LocalConfig) *string { return &l.Notifications.Automations }),
-		notifySetting("lessons", "Lessons", "Two crew have run into the same thing where they work, and there's a change that would stop it.",
+		notifySetting("lessons", "Lessons", "Crew in two missions have run into the same thing where they work, and there's a change that would stop it.",
 			func(l *config.LocalConfig) *string { return &l.Notifications.Lessons }),
 	}})
 	// Each plugin that tells of things, as it registered its kinds when it

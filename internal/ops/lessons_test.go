@@ -15,16 +15,22 @@ import (
 // has it hand off text.
 func handedOff(t *testing.T, w *Workspace, capsule, text string) mission.Crew {
 	t.Helper()
-	c, err := w.Missions.StartCrew("cache", "claude", "conv-"+capsule)
+	return handedOffIn(t, w, "cache", capsule, text)
+}
+
+// handedOffIn is crew in mission slug handing off text.
+func handedOffIn(t *testing.T, w *Workspace, slug, capsule, text string) mission.Crew {
+	t.Helper()
+	c, err := w.Missions.StartCrew(slug, "claude", "conv-"+capsule)
 	if err != nil {
 		t.Fatal(err)
 	}
-	w.Missions.SetCrewProcess("cache", c.ID, 1, "frontend/"+capsule)
+	w.Missions.SetCrewProcess(slug, c.ID, 1, "frontend/"+capsule)
 	h, err := mission.ParseHandoff(text)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := w.Missions.ReportDone("cache", c.ID, "done", h); err != nil {
+	if err := w.Missions.ReportDone(slug, c.ID, "done", h); err != nil {
 		t.Fatal(err)
 	}
 	return c
@@ -36,15 +42,18 @@ const handoffEnd = "## Left\n- Nothing.\n## Read first\n- Nothing.\n"
 // Each handoff is read once, oldest first: its Environment section, or the
 // whole of one from before that was asked for, told the repo's capsule
 // setup and what's known; one whose Environment says nothing needs no
-// agent. A second crew running into a lesson makes it a recommendation,
-// told of once.
+// agent. Crew in a second mission running into a lesson make it a
+// recommendation, told of once.
 func TestReadLessons(t *testing.T) {
 	w, _ := fixture(t, "")
 	w.cur.cfg.Lessons.Harness = fake.Name()
 	w.cur.cfg.Repos = map[string]config.RepoConfig{"frontend": {AfterCreate: "go mod download"}}
 	handedOff(t, w, "cache-a", handoffBody+"## Environment\n- A fresh capsule has no web/node_modules: `pnpm install` in web/ first.\n"+handoffEnd)
 	handedOff(t, w, "cache-b", handoffBody+"## Environment\nNothing.\n"+handoffEnd)
-	handedOff(t, w, "cache-c", handoffBody+"- `tsc` failed until `pnpm install`, which a new capsule needs.\n"+handoffEnd) // from before
+	if _, err := w.Missions.Create("Plugins"); err != nil {
+		t.Fatal(err)
+	}
+	handedOffIn(t, w, "plugins", "plugins-a", handoffBody+"- `tsc` failed until `pnpm install`, which a new capsule needs.\n"+handoffEnd) // from before
 
 	fake.reply, fake.prompts = "```json\n"+`{"lessons": [{"same": 0, "said": "A fresh capsule has no web/node_modules.", "title": "Web dependencies missing in a fresh capsule", "repo": "frontend", "fix": "setup", "change": "after_create = \"go mod download && (cd web && pnpm install --frozen-lockfile)\"", "why": "after_create installs only Go's."}]}`+"\n```", nil
 	got, err := w.ReadLessons(1)
@@ -75,7 +84,7 @@ func TestReadLessons(t *testing.T) {
 		t.Errorf("second read changed = %+v", got.Changed)
 	}
 	told, _ := notification.List(w.Root(), notification.Filter{})
-	if len(told) != 1 || told[0].Source != notification.SourceLessons || told[0].Refs[0] != "lesson-1" || told[0].Text != "2 crew ran into it: Web dependencies missing in a fresh capsule" {
+	if len(told) != 1 || told[0].Source != notification.SourceLessons || told[0].Refs[0] != "lesson-1" || told[0].Text != "Crew in 2 missions ran into it: Web dependencies missing in a fresh capsule" {
 		t.Errorf("told = %+v", told)
 	}
 

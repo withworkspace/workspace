@@ -18,9 +18,9 @@ import { lessonAnchor, lessonGroups, lessonOfAnchor, readingWords } from "./less
 
 // The Lessons page: what crew keep running into where they work, read
 // from their handoffs (internal/lessons), each with what would stop it.
-// Recommendations (two crew or more) first, then what one crew ran into,
-// then what nobody has lately; fixed and dismissed ones folded at the
-// foot. A lesson is made a mission of (waiting to be briefed: its page
+// Recommendations (crew in two missions or more) first, then what one
+// mission's crew ran into, then what nobody has lately; fixed and
+// dismissed ones folded at the foot. A lesson is made a mission of (waiting to be briefed: its page
 // opens), marked fixed, dismissed, or opened again. A notification opens
 // /lessons#lesson-3, which is scrolled to and flashed. Read again as the
 // server says they've moved (the lessons topic).
@@ -99,7 +99,7 @@ export function LessonsPage() {
       {!info && !error && <Skeleton rows={3} />}
       {info && groups.length === 0 && (
         <Empty icon="tool" title="No lessons yet">
-          Each crew notes what got in its way under Environment in its handoff. When two crew run into the same thing, it
+          Each crew notes what got in its way under Environment in its handoff. When crew in two missions run into the same thing, it
           shows here with what would fix it.
         </Empty>
       )}

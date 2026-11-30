@@ -367,6 +367,6 @@ A pass in ws.local.toml is added to the team's, and replaces one of the same nam
 - `notifications.plugins`: for a plugin's update.
 - `notifications.ws`: for ws being upgraded.
 - `notifications.automations`: for what automations say.
-- `notifications.lessons`: for a lesson two crew have run into.
+- `notifications.lessons`: for a lesson crew in two missions have run into.
 - `notifications.plugin`: each plugin's kinds of notification, under `[notifications.plugin.<name>]`.
 - `github.fixture`: a JSON file standing in for GitHub, for a test workspace.

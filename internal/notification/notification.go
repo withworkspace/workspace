@@ -41,8 +41,9 @@ const (
 	// SourceAutomations is what your automations say, and that one
 	// couldn't run.
 	SourceAutomations = "automations"
-	// SourceLessons is a lesson becoming a recommendation: two crew have
-	// run into the same thing where they work (internal/lessons).
+	// SourceLessons is a lesson becoming a recommendation: crew in two
+	// missions have run into the same thing where they work
+	// (internal/lessons).
 	SourceLessons = "lessons"
 )
 
