@@ -268,7 +268,10 @@ func (w *Workspace) RevisePlan(slug, id, text string) (Revised, error) {
 // passPlannerStep passes the planner's step n, the planner having written
 // what's after it, and moves the plan on. It says what it did.
 func (w *Workspace) passPlannerStep(slug string, n int, why string) string {
-	adv, _ := w.advance(slug, n, mission.StepEvent{Kind: mission.StepPlanWritten, Text: why}, AsWS) // passed meanwhile: nothing to pass
+	adv, err := w.advance(slug, n, mission.StepEvent{Kind: mission.StepPlanWritten, Text: why}, AsWS)
+	if failed := w.stepFailed(slug, n, "pass", err); failed != "" {
+		return failed
+	}
 	return adv.Said
 }
 

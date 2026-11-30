@@ -348,7 +348,8 @@ func (w *Workspace) PassOnMerge(slug, capsule string) bool {
 		// pull request while it was open is moot then, and so is what the
 		// orchestrator asked at the step (whether to merge it, what to do
 		// about a check).
-		adv, _ := w.advance(slug, cur.N, mission.StepEvent{Kind: mission.StepPRMerged, Text: capsule}, AsWS)
+		adv, err := w.advance(slug, cur.N, mission.StepEvent{Kind: mission.StepPRMerged, Text: capsule}, AsWS)
+		w.stepFailed(slug, cur.N, "pass", err)
 		return adv.Passed
 	}
 	logFailed(w.Missions.Ask(slug, "", "ws"))
@@ -400,7 +401,8 @@ func (w *Workspace) passOnLand(slug, repo, name string) {
 			return
 		}
 	}
-	w.advance(slug, cur.N, mission.StepEvent{Kind: mission.StepLanded, Text: repo + "/" + name}, AsYou) //nolint:errcheck // passed meanwhile: nothing to pass
+	_, err = w.advance(slug, cur.N, mission.StepEvent{Kind: mission.StepLanded, Text: repo + "/" + name}, AsYou)
+	w.stepFailed(slug, cur.N, "pass", err)
 }
 
 // tryPassStep passes step n of the plan, when the mission's at it and

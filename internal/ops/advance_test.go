@@ -350,3 +350,27 @@ func TestAdvance_AnEventIsntLostToAnothers(t *testing.T) {
 		t.Errorf("step 2 = %+v", st.Record)
 	}
 }
+
+// A step that couldn't be passed, with nobody there to be told, says so
+// in the mission's log and the workspace's; one the mission had only
+// moved on from is no failure.
+func TestStepFailed_SaysSo(t *testing.T) {
+	w, _, _ := atWait(t, "   - on: you\n")
+	if said := w.stepFailed("cache", 2, "pass", errStepMoved); said != "" {
+		t.Errorf("moved on: said %q", said)
+	}
+	if said := w.stepFailed("cache", 2, "pass", nil); said != "" {
+		t.Errorf("no error: said %q", said)
+	}
+	said := w.stepFailed("cache", 2, "pass", errors.New("its plan can't be read"))
+	if said != "could not pass step 2: its plan can't be read" {
+		t.Fatalf("said %q", said)
+	}
+	events, _ := w.Missions.ReadLog("cache", 5)
+	if len(events) == 0 || events[len(events)-1].Text != said || events[len(events)-1].Crew != "ws" {
+		t.Errorf("the mission's log ends %+v", events)
+	}
+	if b, _ := os.ReadFile(filepath.Join(w.Root(), ".ws", "exec.log")); !strings.Contains(string(b), said) {
+		t.Errorf("the workspace's log doesn't say it")
+	}
+}

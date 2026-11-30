@@ -1,6 +1,7 @@
 package ops
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -124,13 +125,16 @@ func (w *Workspace) waitAt(slug string) (*mission.Mission, mission.StageState, b
 
 // looked puts a look at step st's checks to its kind, for ws: met, the
 // step's passed. e is the epoch of the phase the look was made for.
-func (w *Workspace) looked(slug string, st mission.StageState, results []mission.CheckResult) Advanced {
+func (w *Workspace) looked(slug string, st mission.StageState, results []mission.CheckResult) (Advanced, error) {
 	e := mission.StepEvent{Kind: mission.StepLooked, Results: results, Text: lookSaid(results)}
 	if p := st.Phase(); p != nil {
 		e.Epoch = p.Epoch
 	}
-	adv, _ := w.advance(slug, st.N, e, AsWS) // moved on meanwhile: nothing to pass
-	return adv
+	adv, err := w.advance(slug, st.N, e, AsWS)
+	if errors.Is(err, errStepMoved) {
+		err = nil // passed meanwhile: nothing to pass
+	}
+	return adv, err
 }
 
 // CheckWait has ws look at the Wait step the mission is at now, rather
@@ -150,7 +154,10 @@ func (w *Workspace) CheckWait(slug string, by Actor) (string, error) {
 		return "", refused("not-watched", "step %d has no check to run: mark done once it has happened", st.N)
 	}
 	results, met := w.lookAtWait(m, st)
-	adv := w.looked(slug, st, results)
+	adv, err := w.looked(slug, st, results)
+	if err != nil {
+		return "", err
+	}
 	if !met {
 		return fmt.Sprintf("Not yet: %s. Still watching.", lookSaid(results)), nil
 	}
@@ -201,7 +208,11 @@ func (w *Workspace) CheckWaits() []string {
 			continue
 		}
 		results, _ := w.lookAtWait(m, cur)
-		if adv := w.looked(m.Slug, cur, results); adv.Passed && adv.Said != "" {
+		adv, err := w.looked(m.Slug, cur, results)
+		switch {
+		case err != nil:
+			out = append(out, m.Slug+": "+w.stepFailed(m.Slug, cur.N, "pass", err))
+		case adv.Passed && adv.Said != "":
 			out = append(out, m.Slug+": "+adv.Said)
 		}
 	}
@@ -228,7 +239,8 @@ func (w *Workspace) tickStep(m *mission.Mission, st mission.StageState) {
 	case p.Yield.Until.IsZero() || !e.Now.After(p.Yield.Until):
 		return
 	}
-	w.advance(m.Slug, st.N, e, AsWS) //nolint:errcheck // moved on meanwhile: nothing to tell
+	_, err := w.advance(m.Slug, st.N, e, AsWS)
+	w.stepFailed(m.Slug, st.N, "tell the time at", err)
 }
 
 // SayWaiting records that a mission waits on something outside it that ws

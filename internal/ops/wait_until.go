@@ -170,7 +170,11 @@ func (w *Workspace) CheckWaitsHeard(after int64) (said []string, latest int64) {
 			continue
 		}
 		results, _ := w.lookAtWait(m, cur)
-		if adv := w.looked(m.Slug, cur, results); adv.Passed && adv.Said != "" {
+		adv, err := w.looked(m.Slug, cur, results)
+		switch {
+		case err != nil:
+			said = append(said, m.Slug+": "+w.stepFailed(m.Slug, cur.N, "pass", err))
+		case adv.Passed && adv.Said != "":
 			said = append(said, m.Slug+": "+adv.Said)
 		}
 	}

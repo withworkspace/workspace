@@ -7,6 +7,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/withworkspace/workspace/internal/execlog"
 	"github.com/withworkspace/workspace/internal/mission"
 )
 
@@ -207,7 +208,8 @@ func (w *Workspace) stood(slug string) {
 		return
 	}
 	stand, who, until := w.stand(m, st)
-	w.advance(slug, st.N, mission.StepEvent{Kind: mission.StepStood, Text: stand, By: who, Until: until}, AsWS) //nolint:errcheck // moved on meanwhile: nothing to say
+	_, err := w.advance(slug, st.N, mission.StepEvent{Kind: mission.StepStood, Text: stand, By: who, Until: until}, AsWS)
+	w.stepFailed(slug, st.N, "keep where it stands at", err)
 }
 
 // Stood is stood, for what moves a mission from outside ops (the daemon,
@@ -525,6 +527,20 @@ func (w *Workspace) effect(slug string, st mission.StageState, f mission.Effect,
 	return nil, nil
 }
 
+// stepFailed says that something at step n couldn't be done, where
+// nobody's there to be told: in the mission's log, for whoever reads it,
+// and the workspace's. It gives back what it said; "" where the mission
+// had only moved on from the step, which is no failure.
+func (w *Workspace) stepFailed(slug string, n int, what string, err error) string {
+	if err == nil || errors.Is(err, errStepMoved) {
+		return ""
+	}
+	said := fmt.Sprintf("could not %s step %d: %v", what, n, err)
+	execlog.Note(w.Root(), "step "+slug, "%s", said)
+	w.Missions.AppendLogAfter(slug, mission.Event{Kind: mission.EventNote, Crew: "ws", Text: said})
+	return said
+}
+
 // tell puts something that happened to the step the mission is at, if
 // its kind is a machine, and nothing if it isn't, or the mission's moved
 // on: for what's told from beside the step (the planner's turn beginning
@@ -534,7 +550,8 @@ func (w *Workspace) tell(slug string, e mission.StepEvent, by Actor) Advanced {
 	if !ok {
 		return Advanced{}
 	}
-	adv, _ := w.advance(slug, st.N, e, by) // moved on meanwhile: nothing to tell
+	adv, err := w.advance(slug, st.N, e, by)
+	w.stepFailed(slug, st.N, "tell ("+e.Kind+")", err)
 	return adv
 }
 
