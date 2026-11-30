@@ -403,20 +403,12 @@ func (w *Workspace) passOnLand(slug, repo, name string) {
 	w.advance(slug, cur.N, mission.StepEvent{Kind: mission.StepLanded, Text: repo + "/" + name}, AsYou) //nolint:errcheck // passed meanwhile: nothing to pass
 }
 
-// passStep passes step n of the plan, when the mission's at it and it's
-// one of types, for whoever's done it (by, why), and moves the plan on.
-// It says what it did, or "" when the mission isn't at such a step.
-func (w *Workspace) passStep(slug string, n int, by, why string, types ...string) string {
-	said, err := w.tryPassStep(slug, n, by, why, types...)
-	if err != nil {
-		return fmt.Sprintf("could not pass step %d: %v", n, err)
-	}
-	return said
-}
-
-// tryPassStep is passStep, with why it couldn't where it couldn't: for a
-// caller with something to do about that. A step someone else passed
-// meanwhile is as one the mission isn't at: "", and no error.
+// tryPassStep passes step n of the plan, when the mission's at it and
+// it's one of types, for whoever's done it (by, why), and moves the plan
+// on: what a step's exit from its kind comes to (follow), where it's
+// passed by what happened. It says what it did, with why it couldn't
+// where it couldn't. A step someone else passed meanwhile is as one the
+// mission isn't at: "", and no error.
 func (w *Workspace) tryPassStep(slug string, n int, by, why string, types ...string) (string, error) {
 	m, err := w.Missions.Load(slug)
 	if err != nil {
