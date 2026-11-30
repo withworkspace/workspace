@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"maps"
+	"math"
 	"os"
 	"os/signal"
 	"path/filepath"
@@ -96,6 +97,10 @@ what meets a need in place of the nearest.
 It waits until the run is up (something listens on the port, or its
 recipe's ready path answers), then prints the link and when the run will
 be ended. Its output is kept: ws run logs.
+
+A command (not a recipe) is only a service once it stays running: one
+that ends by itself before it's up was a one-off, so ws run prints what
+it printed and exits as it did, 0 for done.
 
 That's a service. A task is the other type of run: tests, lint, a build,
 which ends by itself. A recipe under [run.task] is one, and --task says
@@ -291,6 +296,16 @@ isn't the daemon's child, so restarting ws leaves it running.`,
 			}
 			up, err := w.StartRun(ask)
 			var ended *runs.EndedError
+			// A command that ended by itself before it was up wasn't one
+			// to keep running: it's said as it came to, not as a service
+			// that didn't start.
+			oneOff := func(err error) bool {
+				return ask.Recipe == "" && !task && errors.As(err, &ended) && ended.Run.State == runs.Exited
+			}
+			if oneOff(err) {
+				cmd.SilenceErrors = true
+				return commandEnded(ended.Run)
+			}
 			if errors.As(err, &ended) {
 				if tail := ended.Run.Tail(20); tail != "" {
 					fmt.Fprintf(os.Stderr, "%s\n\n", tail)
@@ -337,6 +352,10 @@ isn't the daemon's child, so restarting ws leaves it running.`,
 			}
 			if wait > 0 {
 				ready, err := store.Wait(run, wait)
+				if oneOff(err) {
+					cmd.SilenceErrors = true
+					return commandEnded(ended.Run)
+				}
 				if errors.As(err, &ended) {
 					if tail := ended.Run.Tail(20); tail != "" {
 						fmt.Fprintf(os.Stderr, "%s\n\n", tail)
@@ -451,6 +470,23 @@ func followTask(store runs.Store, run runs.Run, limit time.Duration) error {
 		return &ExitCodeError{Code: e.run.Status}
 	}
 	return &ExitCodeError{Code: 1}
+}
+
+// commandEnded is what a command's run came to when it ended by itself
+// before it was up: all it printed, then a line saying how it ended. It
+// exits as the command did, so 0 is done.
+func commandEnded(r runs.Run) error {
+	text, _ := r.TailSized(math.MaxInt)
+	_, _ = io.WriteString(os.Stdout, text)
+	if text != "" && !strings.HasSuffix(text, "\n") {
+		fmt.Fprintln(os.Stdout)
+	}
+	if r.Status == 0 {
+		fmt.Fprintf(os.Stderr, "%s done%s (exit 0): nothing was left running.\n", r.Ref(), tookSaid(r))
+		return nil
+	}
+	fmt.Fprintf(os.Stderr, "%s exited (%d)%s before listening on %d: ws run logs %s has all it printed.\n", r.Ref(), r.Status, tookSaid(r), r.Port, r.Ref())
+	return &ExitCodeError{Code: r.Status}
 }
 
 // withArgs is the args a task's run was asked for with, to follow what
