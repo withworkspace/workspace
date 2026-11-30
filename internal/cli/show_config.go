@@ -181,6 +181,12 @@ func repoStands(ws *workspace.Workspace, name string) []string {
 				line += "; services " + strings.Join(names, ", ")
 			}
 			if names := sortedKeys(rc.Run.Task); len(names) > 0 {
+				recipes := rc.Run.Recipes()
+				for i, n := range names {
+					if why := uncachedWhy(recipes, n, nil); why != "" {
+						names[i] += " (not cached: " + why + ")"
+					}
+				}
 				line += "; tasks " + strings.Join(names, ", ")
 			}
 		}
@@ -190,6 +196,29 @@ func repoStands(ws *workspace.Workspace, name string) []string {
 		lines = append(lines, "  Signs: "+strings.Join(signs, ", ")+".")
 	}
 	return lines
+}
+
+// uncachedWhy is why the recipe of recipes named name isn't cached when
+// it's run, as ops' cacheFor and runs.Key have it, or "" for one that is:
+// it needs a run up, names no inputs, or is run after one that isn't
+// cached (or after itself, which is refused). above are the recipes it's
+// an after of.
+func uncachedWhy(recipes map[string]config.RunRecipe, name string, above []string) string {
+	rc := recipes[name]
+	switch {
+	case len(rc.Needs) > 0:
+		return "needs " + strings.Join(sortedKeys(rc.Needs), ", ") + " up"
+	case !rc.Cached():
+		return "no inputs"
+	}
+	above = append(above, name)
+	for _, a := range rc.After {
+		a = strings.TrimSpace(a)
+		if slices.Contains(above, a) || uncachedWhy(recipes, a, above) != "" {
+			return "after " + a + ", which isn't"
+		}
+	}
+	return ""
 }
 
 func sortedKeys[V any](m map[string]V) []string {

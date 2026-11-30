@@ -6,7 +6,7 @@ ws does a lot more once it's configured, and most of that is about the repos it 
 
 1. Start from where the workspace stands, which is printed above this guide. It lists what each file already sets, which repos have no ws.repo.toml, and the signs found in each repo's ground.
 2. Look at the repos before you recommend anything. Each one's default branch is at `repos/<repo>/.ground`. Read its package.json scripts, justfile, Makefile, compose file, README and CI workflows. Don't guess a command: take it from the repo.
-3. Recommend the most useful settings first, and only what the workspace doesn't already set. Runs and capsule setup for the repos the user works in most usually come first.
+3. Recommend the most useful settings first, and only what the workspace doesn't already set. Runs and capsule setup for the repos the user works in most usually come first. The one exception is a `[run.task.*]` recipe that's set but has no `inputs` (marked "not cached" above): suggest `inputs` for it where caching would be worth it (see *Caching tasks*).
 4. For each recommendation, say what it gets the user in a sentence and which file it goes in. When a setting could go in more than one file, choose by whose fact it is (see *The three files*).
 5. Ask when you'd otherwise be guessing, such as which repo holds their documents, or whether a repo takes pull requests.
 6. Propose the changes they want, one file at a time (see *Making the change*).
@@ -52,6 +52,35 @@ inputs = ["src/**", "package.json", "pnpm-lock.yaml"]   # cached: same files, sa
 ```
 
 The command must take its port from `{port}` or `$PORT`. A dev server that picks its own port, or moves to another when its port is taken, needs a flag that stops it (`--strictPort` for Vite). Recipes in ws.toml are the workspace's own, run at its root, for what belongs to no one repo.
+
+#### Caching tasks
+
+A task with `inputs` is cached. Once it has passed, asking for it again with the same files, command and `env` reuses that pass and puts its `outputs` back, instead of running it. Crew and checks ask for the same tasks again and again on the same code, so this saves the most time on a slow task.
+
+Signs: a build, test suite or codegen step that takes more than a few seconds, and reads and writes clear files, such as `src/` in and `dist/` or generated files out.
+
+```toml
+# ws.repo.toml
+[run.task.build]
+command = "pnpm build"
+inputs = ["src", "package.json", "pnpm-lock.yaml", "vite.config.ts"]
+outputs = ["dist"]
+env = ["API_URL"]
+
+[run.task.test]
+command = "pnpm test"
+inputs = ["src", "test", "package.json", "pnpm-lock.yaml"]
+after = ["build"]   # build first, or its pass reused and dist put back
+```
+
+A task's key includes the keys of the tasks it's run `after`, so test isn't reused over a changed build. A task run after one that isn't cached isn't cached either.
+
+Cautions:
+
+- Inputs that are too narrow reuse a stale pass. A change to a file the task reads but `inputs` leaves out doesn't change the key, so the old pass is reused. When unsure, name the whole folder (`src`) and the config files at the root, not a pattern for one kind of file.
+- Name the lockfile (`pnpm-lock.yaml`, `package-lock.json`, `yarn.lock`). `node_modules` is skipped unless a pattern names it, so the lockfile is what tells ws that what's installed changed.
+- List the variables the task reads under `env`. A pass made with one value of a variable that isn't listed is reused with another value.
+- A task that needs a running service (`needs`) isn't cached. ws always runs it, because the key can't say what the service holds.
 
 ### Capsule setup: `[capsule]`
 
