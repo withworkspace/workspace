@@ -1054,7 +1054,7 @@ func endedHeadline(c Conclusion) Headline {
 	if len(c.To) > 0 {
 		text += " to " + strings.Join(c.To, ", ")
 	}
-	return Headline{Yield: askYou, Path: routePath("ended"), Kind: KindEnded, Label: c.Ending.Words(), By: firstNonEmpty(c.By, "you"), Since: c.At,
+	return Headline{Yield: restYou, Path: routePath("ended"), Kind: KindEnded, Label: c.Ending.Words(), By: firstNonEmpty(c.By, "you"), Since: c.At,
 		Text:   text + c.came(),
 		Action: Action{Verb: VerbArchive, Label: "archive"}}
 }
@@ -1334,10 +1334,10 @@ func (s Snapshot) restingHeadline() Headline {
 		if landed := slices.ContainsFunc(m.Capsules, func(c Capsule) bool { return c.Landed != nil }); landed {
 			text = "Everything landed"
 		}
-		return Headline{Yield: askYou, Path: routePath("landed"), Kind: KindLanded, Label: "landed", Text: text + ": archive when ready",
+		return Headline{Yield: restYou, Path: routePath("landed"), Kind: KindLanded, Label: "landed", Text: text + ": archive when ready",
 			Action: Action{Verb: VerbArchive, Label: "archive"}}
 	case s.State == Parked:
-		return Headline{Yield: askYou, Path: routePath("parked"), Kind: KindParked, Label: "parked", Text: "Parked: nothing moves until unparked",
+		return Headline{Yield: restYou, Path: routePath("parked"), Kind: KindParked, Label: "parked", Text: "Parked: nothing moves until unparked",
 			Action: Action{Verb: VerbUnpark, Label: "unpark"}}
 	case s.State == Briefing && m.Plan != nil && !IsUnwrittenBrief(s.Brief, m.Title):
 		// Briefed and planned, and not confirmed: briefing it again would
@@ -1350,7 +1350,7 @@ func (s Snapshot) restingHeadline() Headline {
 		if r := firstLine(m.Request, 120); r != "" {
 			text += ": " + r
 		}
-		return Headline{Yield: askYou, Path: routePath("briefing"), Kind: KindToBrief, Label: "to brief", Text: text,
+		return Headline{Yield: restYou, Path: routePath("briefing"), Kind: KindToBrief, Label: "to brief", Text: text,
 			Action: Action{Verb: VerbBrief, Label: "brief"}}
 	case s.yourStep() != nil:
 		// The plan's at a step of yours, and nothing's asking you of it
@@ -1400,7 +1400,7 @@ func (s Snapshot) restingHeadline() Headline {
 		if st, ok := s.currentStep(); ok && st.Held() {
 			text = fmt.Sprintf("Ready: step %d waits for your call, as it %s", st.N, st.HeldWhy())
 		}
-		return Headline{Yield: askYou, Path: routePath("ready"), Kind: KindReady, Label: "ready", Text: text,
+		return Headline{Yield: restYou, Path: routePath("ready"), Kind: KindReady, Label: "ready", Text: text,
 			Action: Action{Verb: VerbLaunch, Label: "launch crew"}}
 	}
 	text := "Nobody working"

@@ -9,10 +9,11 @@ import (
 // Yields. Whatever a mission is doing, at any depth (its route, a step of
 // it, crew beside it, a document's threads), it's waiting in one of a
 // few ways ws knows: on you, to answer, look or do; on an agent; on
-// someone outside; or on ws itself, between two things it does. That's
-// its yield. A headline says which, and whose court it's in follows from
-// it, in one place (Yield.Court), whatever raised it. Where it's raised
-// is its path: route/step:3/checking, crew:c2, doc:<ref>.
+// someone outside; on ws itself, between two things it does; or on
+// nobody, at rest (not started, parked, over). That's its yield. A
+// headline says which, and whose court it's in follows from it, in one
+// place (Yield.Court), whatever raised it. Where it's raised is its
+// path: route/step:3/checking, crew:c2, doc:<ref>.
 
 // YieldKind is how a mission, or a part of it, waits.
 type YieldKind string
@@ -24,6 +25,7 @@ const (
 	YieldAgent   YieldKind = "agent"   // crew, or one of ws's agents (orchestrator, planner, judge)
 	YieldOutside YieldKind = "outside" // someone or something outside ws: GitHub, a teammate, a deploy
 	YieldBusy    YieldKind = "busy"    // ws itself, between two things it does
+	YieldRest    YieldKind = "rest"    // nobody: it's not started, parked or over, and yours to take up when you choose
 )
 
 // Yield is what a phase waits in: how, on whom, and, for an agent or ws,
@@ -42,7 +44,7 @@ type Yield struct {
 // archived mission) is no court.
 func (y Yield) Court() Court {
 	switch y.Kind {
-	case YieldAsk, YieldLook, YieldDo:
+	case YieldAsk, YieldLook, YieldDo, YieldRest:
 		return CourtYou
 	case YieldAgent, YieldBusy:
 		return CourtAgent
@@ -52,14 +54,18 @@ func (y Yield) Court() Court {
 	return CourtNone
 }
 
-// Yours reports whether the yield waits on you.
-func (y Yield) Yours() bool { return y.Court() == CourtYou }
+// NeedsYou reports whether the yield waits on you for something now: to
+// answer, look or do. One that rests is yours too, and waits on nothing.
+func (y Yield) NeedsYou() bool {
+	return y.Kind == YieldAsk || y.Kind == YieldLook || y.Kind == YieldDo
+}
 
 // The yields, as headlines are given them.
 var (
 	askYou  = Yield{Kind: YieldAsk}
 	lookYou = Yield{Kind: YieldLook}
 	doYou   = Yield{Kind: YieldDo}
+	restYou = Yield{Kind: YieldRest}
 )
 
 func agentYield(who string, until time.Time) Yield {

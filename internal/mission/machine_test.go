@@ -108,7 +108,7 @@ func TestMachineOf(t *testing.T) {
 			s.State, s.M.State = Parked, Parked
 			s.M.Stages = started
 			s.M.Crew = []Crew{{ID: "c1", Started: now.Add(-time.Hour), Status: CrewAsking, Note: "which key?", StatusAt: ago(time.Minute)}}
-		}, route: "route/parked", yield: YieldAsk, step: 1, beside: []string{"crew:c1"}},
+		}, route: "route/parked", yield: YieldRest, step: 1, beside: []string{"crew:c1"}},
 	}
 	for _, c := range cases {
 		s := machineSnap(t, now, c.edit)
