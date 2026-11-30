@@ -27,7 +27,6 @@ import (
 // started, or the pull request opened. It says what it did.
 func (w *Workspace) startStep(m *mission.Mission, st mission.StageState) string {
 	if st.Step != nil && st.Step.Type == mission.StepOpenPR {
-		defer w.moved(m.Slug)
 		// Its pull requests open, drafts: going on marks them ready.
 		var said []string
 		for _, capsule := range w.stepCapsules(m, st) {
@@ -47,7 +46,6 @@ func (w *Workspace) startStep(m *mission.Mission, st mission.StageState) string 
 	if st.Step != nil && st.Step.Type == mission.StepWait {
 		return w.reachWait(m, "", st)
 	}
-	defer w.moved(m.Slug)
 	return w.startStage(m, st)
 }
 
@@ -304,7 +302,6 @@ func (w *Workspace) RetryOpenPRStep(slug, capsule string) string {
 	if !slices.Contains(w.stepCapsules(m, cur), capsule) {
 		return ""
 	}
-	defer w.moved(slug)
 	if seen := seenOf(m, capsule); seen != nil && !seen.Merged && !seen.Closed {
 		// Open already: a draft waiting on this review is marked ready.
 		return w.readyOnApproval(m, cur, capsule)

@@ -52,10 +52,6 @@ It never fails, so a hook can't get in the agent's way.`,
 			}
 			if args[0] == harness.HookStop {
 				orchestrateQuietTurn(root, slug, crewID)
-			} else if ctx, err := LoadOps(root); err == nil {
-				// What crew say of themselves moves the step they're at
-				// (at work, or waiting on you): its kind's told.
-				ctx.Moved(slug)
 			}
 			return nil
 		},

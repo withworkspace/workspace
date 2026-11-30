@@ -2,6 +2,7 @@ package mission
 
 import (
 	"errors"
+	"slices"
 	"time"
 )
 
@@ -334,23 +335,29 @@ var ErrNotForPhase = errors.New("the step has left the phase that was for")
 // the step's next, its epoch the one after. decide is given the mission
 // and the step as they stand in that write, so what it decides is
 // decided on what's so, and nothing else moves the step between its
-// deciding and its phase being kept. ErrStageMoved where the mission
-// isn't at step n any more; decide's own error leaves the record as it
-// was.
-func (s Store) AtStep(slug string, n int, decide func(m *Mission, st StageState) (*StepPhase, error)) error {
+// deciding and its phase being kept. in, where given, is kept as the
+// capsules the step's work is in. ErrStageMoved where the mission isn't
+// at step n any more; decide's own error leaves the record as it was.
+func (s Store) AtStep(slug string, n int, in []string, decide func(m *Mission, st StageState) (*StepPhase, error)) error {
 	brief, _ := s.ReadBrief(slug)
-	_, err := s.Update(slug, func(m *Mission) error {
+	_, err := s.update(slug, false, func(m *Mission) error {
 		states, _ := m.StageProgress(brief)
 		st, err := PickStage(states, n)
 		if err != nil || !st.Current {
 			return ErrStageMoved
 		}
 		next, err := decide(m, st)
-		if err != nil || next == nil {
+		if err != nil {
 			return err
 		}
-		p := *next
 		r := recordFor(m, m.Route(brief), st.Stage)
+		if len(in) > 0 && !slices.Equal(r.In, in) {
+			r.In = in
+		}
+		if next == nil {
+			return nil
+		}
+		p := *next
 		p.Epoch = 1
 		if r.Phase != nil {
 			p.Epoch = r.Phase.Epoch + 1
@@ -362,4 +369,74 @@ func (s Store) AtStep(slug string, n int, decide func(m *Mission, st StageState)
 		return nil
 	})
 	return err
+}
+
+// rest keeps the step the mission's at where its record now puts it, for
+// a kind whose phases rest on the record (a step crew do, an Open Pull
+// Request step, one that waits for a call to start): each such kind is
+// put a StepMoved, and the phase it gives, if it's elsewhere, is kept.
+// It's run in every write of a mission's record (Store.Update), so
+// nothing that changes what a step rests on (crew started or gone, a
+// task asked or answered, a pull request seen to stand differently) can
+// leave its phase behind, whoever wrote it. A step in the middle of
+// something stays there: only what that waits on moves it.
+func (m *Mission) rest(at time.Time) {
+	if m.Plan == nil {
+		return
+	}
+	states, _ := m.StageProgress("")
+	st, ok := CurrentStage(states)
+	if !ok || st.Step == nil || st.Record == nil || st.Record.Phase == nil {
+		return
+	}
+	kind, ok := KindFor(st)
+	if !ok {
+		return
+	}
+	switch kind.(type) {
+	case crewKind, prKind, heldKind:
+	default:
+		return
+	}
+	next := kind.On(StepCtx{M: m, Step: st, Now: at, Capsules: st.CapsulesIn(m)}, *st.Record.Phase, StepEvent{Kind: StepMoved, Now: at})
+	if next.Phase == nil {
+		return
+	}
+	r := recordFor(m, m.Plan.Stages(), st.Stage)
+	p := *next.Phase
+	p.Epoch = r.Phase.Epoch + 1
+	if p.Since.IsZero() {
+		p.Since = at
+	}
+	r.Phase = &p
+}
+
+// CapsulesIn is the capsules the step's work is in (repo/name): each
+// run's, for a step that runs in several repos; else as ws found them
+// when the mission reached it (StageRecord.In); else, where that isn't
+// kept, the mission's capsules the step names, or its only one.
+func (s StageState) CapsulesIn(m *Mission) []string {
+	var out []string
+	if ins := s.Instances(); len(ins) > 0 {
+		for _, in := range ins {
+			if in.Capsule != "" {
+				out = append(out, in.Capsule)
+			}
+		}
+		return out
+	}
+	if s.Record != nil && len(s.Record.In) > 0 {
+		return s.Record.In
+	}
+	named := s.NamedCapsules()
+	for _, c := range m.Capsules {
+		at := c.Repo + "/" + c.Name
+		if slices.Contains(named, at) || slices.Contains(named, c.Repo) {
+			out = append(out, at)
+		}
+	}
+	if len(out) == 0 && len(named) == 0 && len(m.Capsules) == 1 {
+		out = []string{m.Capsules[0].Repo + "/" + m.Capsules[0].Name}
+	}
+	return out
 }

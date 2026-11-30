@@ -259,7 +259,6 @@ func (p crewPages) SwitchModel(slug, id, model string) (string, error) {
 // asked (AnsweredCrew); from ws or the orchestrator, it's logged as typed
 // in, and the orchestrator's (Nudged). It says what it did.
 func (w *Workspace) Say(slug, id, text string, by Actor) (string, error) {
-	defer w.moved(slug)
 	c, key, err := w.crewOf(slug, id)
 	if err != nil {
 		return "", err

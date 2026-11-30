@@ -118,7 +118,7 @@ func TestAdvance_ALostLookIsMadeAgain(t *testing.T) {
 	clock := time.Now()
 	w.opts.Now = func() time.Time { return clock }
 	lost := mission.StepPhase{Name: mission.WaitConfirming, Yield: mission.Yield{Kind: mission.YieldBusy, Who: "ws", Until: clock.Add(5 * time.Minute)}, By: "you", Text: "Done: tagged v2"}
-	if err := w.Missions.AtStep("cache", 2, func(*mission.Mission, mission.StageState) (*mission.StepPhase, error) { return &lost, nil }); err != nil {
+	if err := w.Missions.AtStep("cache", 2, nil, func(*mission.Mission, mission.StageState) (*mission.StepPhase, error) { return &lost, nil }); err != nil {
 		t.Fatal(err)
 	}
 	os.WriteFile(filepath.Join(w.Root(), "released"), nil, 0o644)
@@ -226,10 +226,10 @@ func TestAdvance_OpenPullRequest(t *testing.T) {
 	if p := phaseOf(t, w, 1); p.Name != mission.PRStepOpen || p.Yield.Kind != mission.YieldOutside || p.Epoch != 2 {
 		t.Errorf("waiting for review = %+v", p)
 	}
-	// Said again where it stands (the daemon, each minute), it stays.
-	w.moved("cache")
+	// A write of its record that changes nothing it rests on leaves it.
+	w.Missions.Update("cache", func(m *mission.Mission) error { m.Dispatches++; return nil })
 	if p := phaseOf(t, w, 1); p.Epoch != 2 {
-		t.Errorf("stood again = %+v", p)
+		t.Errorf("after another write = %+v", p)
 	}
 	pr := github.PR{Number: 5}
 	m := mustLoad(t, w, "cache")
@@ -332,7 +332,7 @@ func TestAdvance_AnEventIsntLostToAnothers(t *testing.T) {
 					return
 				default:
 				}
-				w.Missions.AtStep("cache", 2, func(_ *mission.Mission, st mission.StageState) (*mission.StepPhase, error) { //nolint:errcheck // passed meanwhile
+				w.Missions.AtStep("cache", 2, nil, func(_ *mission.Mission, st mission.StageState) (*mission.StepPhase, error) { //nolint:errcheck // passed meanwhile
 					p := *st.Phase()
 					p.Since = time.Time{}
 					return &p, nil

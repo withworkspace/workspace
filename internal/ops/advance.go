@@ -72,7 +72,10 @@ func (w *Workspace) machineStep(slug string) (m *mission.Mission, st mission.Sta
 	return m, st, kind, kind.Adopt(w.stepCtx(m, st)), 0, true
 }
 
-// stepCtx is what a kind reads of step st as an event reaches it.
+// stepCtx is what a kind reads of step st as an event reaches it. The
+// capsules an Open Pull Request step's work is in are found here, where
+// the workspace's folders and names can be read, and kept on its record
+// with its phase: its kind rests on them in every write after.
 func (w *Workspace) stepCtx(m *mission.Mission, st mission.StageState) mission.StepCtx {
 	c := mission.StepCtx{M: m, Step: st, Now: w.now(), OrchestratorOn: w.Config().OrchestratorEnabled()}
 	if st.Step.Type == mission.StepOpenPR {
@@ -80,30 +83,6 @@ func (w *Workspace) stepCtx(m *mission.Mission, st mission.StageState) mission.S
 	}
 	return c
 }
-
-// moved tells the step the mission is at that something around it moved
-// (crew started, stopped or told something; a question asked or answered;
-// its pull request seen to stand differently), for a kind whose phases
-// rest where the mission's record puts them: it looks at where that is
-// now. Nothing for a kind that's moved only by what happens at it.
-func (w *Workspace) moved(slug string) {
-	_, st, _, _, _, ok := w.machineStep(slug)
-	if !ok {
-		return
-	}
-	switch {
-	case st.Held():
-	case st.Step.Type == mission.StepOpenPR, st.Step.Type == mission.StepWork, st.Step.Type == mission.StepVerify:
-	default:
-		return
-	}
-	_, err := w.advance(slug, st.N, mission.StepEvent{Kind: mission.StepMoved}, AsWS)
-	w.stepFailed(slug, st.N, "keep where it rests at", err)
-}
-
-// Moved is moved, for what moves a mission from outside ops (crew's own
-// hooks, the daemon's sessions).
-func (w *Workspace) Moved(slug string) { w.moved(slug) }
 
 // Restarted tells the step each mission in play is at that the
 // workspace's daemon started again: what it was doing for the step when
@@ -244,7 +223,7 @@ func (w *Workspace) enterStep(m *mission.Mission, done string, st mission.StageS
 	}
 	facts := w.enterCtx(m, done, st)
 	var next mission.Next
-	err := w.Missions.AtStep(m.Slug, st.N, func(m *mission.Mission, at mission.StageState) (*mission.StepPhase, error) {
+	err := w.Missions.AtStep(m.Slug, st.N, facts.Capsules, func(m *mission.Mission, at mission.StageState) (*mission.StepPhase, error) {
 		kind, ok := mission.KindFor(at)
 		if !ok {
 			return nil, mission.ErrStageMoved
@@ -313,7 +292,7 @@ func (w *Workspace) advance(slug string, n int, e mission.StepEvent, by Actor) (
 		}
 		facts := w.stepCtx(m, st)
 		var next mission.Next
-		err := w.Missions.AtStep(slug, n, func(m *mission.Mission, at mission.StageState) (*mission.StepPhase, error) {
+		err := w.Missions.AtStep(slug, n, facts.Capsules, func(m *mission.Mission, at mission.StageState) (*mission.StepPhase, error) {
 			kind, ok := mission.KindFor(at)
 			if !ok {
 				return nil, mission.ErrStageMoved

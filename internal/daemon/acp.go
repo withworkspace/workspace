@@ -185,7 +185,6 @@ func acpExtension(run harness.ACPRun) func(ctx context.Context, asks *acp.Asks, 
 func (s *Server) acpTurn(spec Spec, t acp.Turn) {
 	if !t.Ended() {
 		s.store.CrewHook(spec.Slug, spec.CrewID, mission.Hook{Prompted: true}) //nolint:errcheck // a notice
-		s.crewTold(spec)
 		return
 	}
 	if t.Err != nil {
@@ -267,7 +266,6 @@ func (s *Server) followACP(cr *acpCrew) {
 		if len(st.Asks) == 0 {
 			if shown != "" && st.Working {
 				s.store.CrewHook(cr.spec.Slug, cr.spec.CrewID, mission.Hook{Activity: mission.ActivityWorking}) //nolint:errcheck // a notice
-				s.crewTold(cr.spec)
 			}
 			shown = ""
 			continue
@@ -289,15 +287,6 @@ func (s *Server) followACP(cr *acpCrew) {
 			}
 		}
 		s.store.CrewHook(cr.spec.Slug, cr.spec.CrewID, h) //nolint:errcheck // a notice
-		s.crewTold(cr.spec)
-	}
-}
-
-// crewTold has whoever keeps where a mission's step stands hear that its
-// crew said something of themselves (at work, asking, waiting).
-func (s *Server) crewTold(spec Spec) {
-	if s.OnCrewTold != nil {
-		s.OnCrewTold(spec.Slug)
 	}
 }
 

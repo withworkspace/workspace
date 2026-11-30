@@ -148,7 +148,6 @@ func Run(cfg Config) (restart bool, err error) {
 	d.w.KeepTeam()
 	// A restart that isn't to be now waits for crew mid-turn.
 	s.CrewAtWork = d.w.CrewAtWork
-	s.OnCrewTold = d.w.Moved
 	s.OnCrewEnded = func(spec crew.Spec, exit string, stopped bool) {
 		// Crew's end is an event the orchestrator may look at (it does
 		// when crew ended by themselves).

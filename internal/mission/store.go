@@ -129,6 +129,13 @@ func (s Store) List() ([]*Mission, error) { return s.list(`1`) }
 // aborts without saving; fn changing nothing saves nothing. fn mustn't do
 // anything slow: read what it needs first.
 func (s Store) Update(slug string, fn func(*Mission) error) (*Mission, error) {
+	return s.update(slug, true, fn)
+}
+
+// update is Update. rest has the step the mission's at kept where its
+// record now puts it (Mission.rest), as every write does but the one in
+// which its kind has just said where it is (AtStep).
+func (s Store) update(slug string, rest bool, fn func(*Mission) error) (*Mission, error) {
 	var m *Mission
 	err := s.write(func(tx *store.Tx) error {
 		var err error
@@ -138,6 +145,9 @@ func (s Store) Update(slug string, fn func(*Mission) error) (*Mission, error) {
 		was, _ := json.Marshal(m)
 		if err := fn(m); err != nil {
 			return err
+		}
+		if rest {
+			m.rest(now())
 		}
 		if now, _ := json.Marshal(m); string(now) == string(was) {
 			return nil

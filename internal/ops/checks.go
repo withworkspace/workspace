@@ -48,7 +48,6 @@ func (w *Workspace) CrewDone(slug, crewID string) string {
 	if err != nil {
 		return ""
 	}
-	defer w.moved(slug)
 	brief, _ := w.Missions.ReadBrief(slug)
 	states, _ := m.StageProgress(brief)
 	if st, ok := mission.StageFor(states, crewID); ok && st.Current && st.Step != nil && st.Step.Type == mission.StepWork && len(st.Step.Checks) == 0 {
@@ -110,7 +109,6 @@ func (w *Workspace) RunChecks(slug, crewID string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	defer w.moved(slug)
 	brief, _ := w.Missions.ReadBrief(slug)
 	st, id, ok := m.UncheckedDone(brief)
 	if !ok || id != crewID {
@@ -529,7 +527,6 @@ func (w *Workspace) TurnEnded(slug, crewID string) {
 		}
 		return
 	}
-	defer w.moved(slug)
 	w.Notify(slug, mission.OrchestratorEvent{Crew: crewID, Trigger: "quiet"})
 }
 
@@ -543,7 +540,6 @@ func (w *Workspace) CrewEnded(slug, crewID string, stopped bool) {
 		return
 	}
 	w.Notify(slug, mission.OrchestratorEvent{Crew: crewID, Trigger: "ended", Stopped: stopped})
-	w.moved(slug)
 }
 
 // settles reports whether the step the mission is at waits on crew
@@ -713,7 +709,6 @@ func lastLines(s string, n int) string {
 // ended and can be, else fresh crew in their capsule, told to read their
 // handoff. It says what it did.
 func (w *Workspace) carryOn(m *mission.Mission, st mission.StageState, crewID, text string, by Actor) (string, error) {
-	defer w.moved(m.Slug)
 	c, ok := m.CrewByID(crewID)
 	if !ok {
 		return "", fmt.Errorf("%w: mission %s has no crew %s", ErrNotFound, m.Slug, crewID)

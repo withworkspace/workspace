@@ -225,9 +225,6 @@ func (w *Workspace) CheckWaits() []string {
 // turn of ws's or an agent's that's past the time it had to be over by (a
 // look that never came back, a turn of the planner's that was lost).
 func (w *Workspace) tickStep(m *mission.Mission, st mission.StageState) {
-	// A step whose phase follows what ws does at it is said again where
-	// it stands: whatever moved it without saying so is caught up with.
-	w.moved(m.Slug)
 	_, _, _, p, _, ok := w.machineStep(m.Slug)
 	if !ok {
 		return

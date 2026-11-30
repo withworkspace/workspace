@@ -148,6 +148,10 @@ type StageRecord struct {
 	// (kind.go): kept as its kind gives it, from when the mission reaches
 	// it.
 	Phase *StepPhase `toml:"phase,omitempty" json:"phase,omitempty"`
+	// In is the capsules its work is in (repo/name), as ws found them
+	// when the mission reached it, for a step whose phase follows them
+	// (an Open Pull Request step's pull requests).
+	In []string `toml:"in,omitempty" json:"in,omitempty"`
 }
 
 // StageState is a stage with its progress.

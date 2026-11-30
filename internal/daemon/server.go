@@ -37,10 +37,6 @@ type Server struct {
 	// OnCrewEnded, if set, runs after a crew's end is recorded (see
 	// crew.EndHook).
 	OnCrewEnded crew.EndHook
-	// OnCrewTold, if set, runs after crew over ACP say something of
-	// themselves (a turn begun, a question, a permission): the mission
-	// they're on.
-	OnCrewTold func(slug string)
 	// Jobs runs work for agents that outlives whoever asked for it (the
 	// orchestrator's runs, conversations' answers), taken over the socket
 	// ("job") or from inside: nil refuses them. The server stays up while
