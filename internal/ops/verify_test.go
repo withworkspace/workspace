@@ -139,6 +139,7 @@ func TestVerify_UnmetGoesBackAndIsVerifiedAgain(t *testing.T) {
 	if cur, _ := currentStep(w.Missions, m); cur.N != 2 {
 		t.Fatalf("at step %d", cur.N)
 	}
+	at(t, w, 2, mission.CrewStepWorking) // with the crew it went back to
 
 	// The crew put it right and report done: a fresh verifier starts, told
 	// what went back.
@@ -147,6 +148,7 @@ func TestVerify_UnmetGoesBackAndIsVerifiedAgain(t *testing.T) {
 	if said := w.CrewDone("cache", "c3"); !strings.Contains(said, "step 2 verifies it again: started step 2: c4 in frontend/one") {
 		t.Fatalf("CrewDone said %q", said)
 	}
+	at(t, w, 2, mission.CrewStepWorking) // with its second verifier
 	again := host.specs[len(host.specs)-1].Prompt
 	for _, want := range []string{"This is the work verified again: b1 went back to its crew", "- check 1 (the page loads): the page came up", "Verify all of it afresh", "Crew c3 made it"} {
 		if !strings.Contains(again, want) {
@@ -160,6 +162,7 @@ func TestVerify_UnmetGoesBackAndIsVerifiedAgain(t *testing.T) {
 	if h.Bundle.ID != "b2" || h.Bundle.Replaces != "b1" || !strings.Contains(h.Next, "passed step 2") {
 		t.Errorf("handed over again: %+v, next %q", h.Bundle, h.Next)
 	}
+	at(t, w, 3, mission.YoursAsked)
 	m, _ = w.Missions.Load("cache")
 	states, _ := m.StageProgress("")
 	if looks := m.Looks(states, 3); len(looks) == 0 || looks[0].Bundle != "b2" {

@@ -374,3 +374,47 @@ func TestStepFailed_SaysSo(t *testing.T) {
 		t.Errorf("the workspace's log doesn't say it")
 	}
 }
+
+// A daemon starting again: steps reached before phases were kept have
+// the phase their kind adopts kept from then, and what went with the
+// daemon before is recovered from.
+func TestRestarted(t *testing.T) {
+	// A Work step, its crew at it, reached before phases were kept.
+	w, _, _ := workFixture(t, "")
+	if stepOf(t, w, 1).Phase() != nil {
+		t.Fatal("the fixture's step keeps a phase already")
+	}
+	w.Restarted()
+	if p := phaseOf(t, w, 1); p.Name != mission.CrewStepWorking || p.Yield.Who != "c1" || p.Epoch != 1 {
+		t.Errorf("adopted = %+v", p)
+	}
+	at(t, w, 1, mission.CrewStepWorking)
+	w.Restarted() // and again: it's where it was
+	if p := phaseOf(t, w, 1); p.Epoch != 1 {
+		t.Errorf("a second start = %+v", p)
+	}
+
+	// A look begun as you marked a Wait done went with the daemon before:
+	// it's made again, and what it finds passes the step for you.
+	w, _, _ = atWait(t, "   - on: you\n   - check: `test -f released` passes\n")
+	lost := mission.StepPhase{Name: mission.WaitConfirming, Yield: mission.Yield{Kind: mission.YieldBusy, Who: "ws", Until: time.Now().Add(time.Hour)}, By: "you", Text: "Done"}
+	if err := w.Missions.AtStep("cache", 2, nil, func(*mission.Mission, mission.StageState) (*mission.StepPhase, error) { return &lost, nil }); err != nil {
+		t.Fatal(err)
+	}
+	os.WriteFile(filepath.Join(w.Root(), "released"), nil, 0o644)
+	w.Restarted()
+	if st := stepOf(t, w, 2); !st.Accepted() || st.Record.AcceptedBy != "you" {
+		t.Errorf("step 2 = %+v", st.Record)
+	}
+
+	// Parked, or to brief, a mission's step is told nothing.
+	w, _, _ = atWait(t, "   - on: you\n")
+	if _, err := w.Missions.Update("cache", func(m *mission.Mission) error { m.State = mission.Parked; return nil }); err != nil {
+		t.Fatal(err)
+	}
+	was := phaseOf(t, w, 2)
+	w.Restarted()
+	if p := phaseOf(t, w, 2); p.Epoch != was.Epoch {
+		t.Errorf("a parked mission's step = %+v", p)
+	}
+}

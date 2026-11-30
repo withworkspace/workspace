@@ -130,6 +130,9 @@ func TestStepRun_InEachRepo(t *testing.T) {
 	if said := w.reachStep(m, mission.StageState{}, cur); !strings.Contains(said, "waits for the orchestrator's call: runs in each repo of the workspace") || strings.Join(*runs, ",") != "cache/step" {
 		t.Fatalf("reached: %q, runs %v", said, *runs)
 	}
+	// Held, whatever its kind: with no run of the orchestrator's marked
+	// here, the call's yours.
+	at(t, w, 1, mission.HeldYours)
 	_, err := w.StartStep("cache", nil, AsOrchestrator)
 	refusedWith(t, err, "which-repos")
 	said, err := w.StartStep("cache", []string{"frontend", "backend"}, AsOrchestrator)
@@ -139,6 +142,7 @@ func TestStepRun_InEachRepo(t *testing.T) {
 	if len(host.specs) != 2 || !strings.Contains(host.specs[1].Prompt, "It runs in each of frontend, backend: you're its run in `backend`.") {
 		t.Errorf("crew launched: %d", len(host.specs))
 	}
+	at(t, w, 1, mission.CrewStepWorking) // started, it's its own kind's
 
 	// frontend's run is done once its checks are met; the step, once
 	// backend's are too.
@@ -147,6 +151,7 @@ func TestStepRun_InEachRepo(t *testing.T) {
 	if said := w.CrewDone("cache", "c1"); !strings.Contains(said, "step 1 done in frontend, still running in backend") {
 		t.Errorf("frontend done: %q", said)
 	}
+	at(t, w, 1, mission.CrewStepWorking) // one run done, the other's crew on it still
 	_, err = w.AcceptStage("cache", AsOrchestrator, "done")
 	refusedWith(t, err, "runs-on")
 	os.WriteFile(filepath.Join(w.WS().RepoDir("backend"), "two", "updated"), nil, 0o644)
