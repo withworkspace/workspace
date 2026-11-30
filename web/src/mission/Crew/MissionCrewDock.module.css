@@ -11,12 +11,13 @@
 }
 
 /* Newer: the pill a conversation's page has too (talk/TalkReply.tsx),
-   over the dock. */
+   over the dock. Centred with translate, not transform, so a button's
+   pressed nudge and the rise don't undo it. */
 .pill {
   position: absolute;
-  top: -22px;
+  top: -12px;
   left: 50%;
-  transform: translateX(-50%);
+  translate: -50% 0;
   min-height: 26px;
   padding: 2px 12px;
   border-radius: 999px;
@@ -31,11 +32,4 @@
 .pill:hover {
   color: var(--on-primary-hover);
   background: var(--primary-hover) !important;
-}
-
-.dock .pill {
-  position: absolute;
-  top: -12px;
-  left: 50%;
-  transform: translateX(-50%);
 }

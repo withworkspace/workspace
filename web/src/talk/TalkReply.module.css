@@ -14,7 +14,9 @@
   position: absolute;
   top: -22px;
   left: 50%;
-  transform: translateX(-50%);
+  /* translate, not transform: a button's pressed nudge and the rise both
+     set transform, and would undo the centring. */
+  translate: -50% 0;
   min-height: 26px;
   padding: 2px 12px;
   border-radius: 999px;
