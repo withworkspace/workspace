@@ -1,0 +1,207 @@
+package ops
+
+import (
+	"errors"
+
+	"github.com/withworkspace/workspace/internal/mission"
+)
+
+// A step whose kind is a machine (mission.StepKind) is moved by events:
+// everything that happens at it (it's reached, ws looked at its checks,
+// you marked it done, time passed) is put to its kind, which says the
+// phase it's now in, what ws is to do, and whether it's passed. advance
+// is the one way in: it keeps the phase on the step's record, does what
+// the kind asked for, and where that comes to another event (a look's
+// results), puts that to the kind too, until nothing more follows.
+//
+// So far Wait is the one kind that's a machine (mission.KindOf): every
+// other is reached and passed as before (reachStep).
+
+// Advanced is what an event at a step came to.
+type Advanced struct {
+	// Said is what happened, in words: what the kind said of where the
+	// step now stands, or with the step passed, what ws did next.
+	Said string
+	// Passed: the step was passed.
+	Passed bool
+	// Accepted is the step as accepted, when someone's say passed it.
+	Accepted Accepted
+	// Results is what ws's look at its checks came to, when the event
+	// had it look.
+	Results []mission.CheckResult
+}
+
+// errStepMoved is an event for a step the mission isn't at any more, or
+// whose kind isn't a machine.
+var errStepMoved = errors.New("the mission isn't at that step")
+
+// machineStep is the step the mission is at, with its kind and the phase
+// it's in, when its kind is a machine and it's been reached (it isn't
+// waiting for someone's call to start). kept is the epoch of the phase
+// its record keeps: 0 for a step reached before phases were kept, whose
+// phase is as its kind adopts it.
+func (w *Workspace) machineStep(slug string) (m *mission.Mission, st mission.StageState, kind mission.StepKind, p mission.StepPhase, kept int, ok bool) {
+	m, err := w.Missions.Load(slug)
+	if err != nil {
+		return nil, st, nil, p, 0, false
+	}
+	st, at := currentStep(w.Missions, m)
+	if !at || st.Held() {
+		return m, st, nil, p, 0, false
+	}
+	kind, is := mission.KindOf(st.Step)
+	if !is {
+		return m, st, nil, p, 0, false
+	}
+	if kept := st.Phase(); kept != nil {
+		return m, st, kind, *kept, kept.Epoch, true
+	}
+	return m, st, kind, kind.Adopt(mission.StepCtx{M: m, Step: st, Now: w.now()}), 0, true
+}
+
+// enterStep is the mission reaching step st, whose kind is a machine: the
+// phase it begins in is kept, and what its kind asks for is done. It says
+// what it did.
+func (w *Workspace) enterStep(m *mission.Mission, done string, st mission.StageState) string {
+	kind, ok := mission.KindOf(st.Step)
+	if !ok {
+		return ""
+	}
+	kept := 0
+	if p := st.Phase(); p != nil {
+		kept = p.Epoch // reached again (you going on at it): it begins again
+	}
+	next := kind.Enter(mission.StepCtx{M: m, Step: st, Now: w.now(), Done: done, Left: w.leftBefore(m)})
+	var out Advanced
+	if _, err := w.follow(m.Slug, st, kept, next, AsWS, &out); err != nil {
+		return err.Error()
+	}
+	return out.Said
+}
+
+// advance puts an event at step n to its kind, for by, and follows what
+// comes of it. errStepMoved where the mission isn't at step n (it's been
+// passed meanwhile), or its kind isn't a machine; an event made for a
+// phase the step has since left (Epoch) is dropped, and comes to nothing.
+func (w *Workspace) advance(slug string, n int, e mission.StepEvent, by Actor) (Advanced, error) {
+	var out Advanced
+	// An event's effects may come to another (a look's results), a few
+	// deep at most.
+	for range 4 {
+		m, st, kind, p, kept, ok := w.machineStep(slug)
+		if !ok || st.N != n {
+			return out, errStepMoved
+		}
+		if e.Epoch != 0 && e.Epoch != kept {
+			return out, nil
+		}
+		if e.By == "" {
+			e.By = by.By()
+		}
+		if e.Now.IsZero() {
+			e.Now = w.now()
+		}
+		next := kind.On(mission.StepCtx{M: m, Step: st, Now: w.now()}, p, e)
+		follows, err := w.follow(slug, st, kept, next, by, &out)
+		if err != nil || follows == nil {
+			return out, err
+		}
+		e = *follows
+	}
+	return out, nil
+}
+
+// follow does what a kind said follows: keeps the step's phase, does each
+// thing asked for, and passes the step where it's leaving. It gives back
+// the event that came of what it did, if one did.
+func (w *Workspace) follow(slug string, st mission.StageState, kept int, next mission.Next, by Actor, out *Advanced) (*mission.StepEvent, error) {
+	if next.Said != "" {
+		out.Said = next.Said
+	}
+	if next.Phase != nil {
+		if _, err := w.Missions.SetPhase(slug, st.N, kept, *next.Phase); err != nil {
+			if errors.Is(err, mission.ErrStageMoved) {
+				return nil, nil // moved on, or moved by someone else, meanwhile
+			}
+			return nil, wrap(err)
+		}
+	}
+	var follows *mission.StepEvent
+	for _, f := range next.Effects {
+		e, err := w.effect(slug, st, f, out)
+		if err != nil {
+			return nil, err
+		}
+		if e != nil {
+			follows = e
+		}
+	}
+	x := next.Exit
+	if x == nil {
+		return follows, nil
+	}
+	m, err := w.Missions.Load(slug)
+	if err != nil {
+		return nil, wrap(err)
+	}
+	began := w.stepBegan(m, st.N)
+	if x.By == AsWS.By() {
+		if said := w.passStep(slug, st.N, x.By, x.Why, st.Step.Type); said != "" {
+			w.settleAsked(m, st.N, began, x.Settled)
+			out.Said, out.Passed = said, true
+		}
+		return nil, nil
+	}
+	acc, err := w.acceptStage(slug, actorBy(x.By), x.Why)
+	if err != nil {
+		return nil, err
+	}
+	for _, f := range x.After {
+		if _, err := w.effect(slug, st, f, out); err != nil {
+			return nil, err
+		}
+	}
+	w.settleAsked(m, st.N, began, x.Settled)
+	out.Accepted, out.Said, out.Passed = acc, acc.Next, true
+	return nil, nil
+}
+
+// effect does one thing a kind asked for at step st. It gives back the
+// event that came of it, where one did.
+func (w *Workspace) effect(slug string, st mission.StageState, f mission.Effect, out *Advanced) (*mission.StepEvent, error) {
+	switch f.Kind {
+	case mission.EffectWatch:
+		w.Missions.ReachWait(slug, st.N) //nolint:errcheck // since when: the step waits without it
+	case mission.EffectAsk:
+		if _, err := w.Missions.AskAtStep(slug, f.Verb, f.Text, st.N, f.Options...); err != nil {
+			return nil, refused("not-asked", "could not ask the user: %v", err)
+		}
+	case mission.EffectLook:
+		m, err := w.Missions.Load(slug)
+		if err != nil {
+			return nil, wrap(err)
+		}
+		// The step as it stands now: its watch says what's been heard.
+		if cur, ok := currentStep(w.Missions, m); ok && cur.N == st.N {
+			st = cur
+		}
+		results, _ := w.lookAtWait(m, st)
+		out.Results = results
+		return &mission.StepEvent{Kind: mission.StepLooked, Results: results, Text: lookSaid(results)}, nil
+	case mission.EffectNote:
+		w.waitNote(slug, st, actorBy(f.By), f.Text)
+	case mission.EffectAnswered:
+		m, err := w.Missions.Load(slug)
+		if err != nil {
+			return nil, wrap(err)
+		}
+		if t, open := m.StepTask(st.N); open {
+			if _, _, err := w.Missions.AnswerTask(slug, t.N, f.Text, f.By, false); err != nil {
+				return nil, wrap(err)
+			}
+		}
+	case mission.EffectActed:
+		w.youActed(slug, actorBy(f.By))
+	}
+	return nil, nil
+}

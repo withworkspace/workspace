@@ -144,6 +144,10 @@ type StageRecord struct {
 	// Watch, for a Wait step, is since when it's been waited for, and what
 	// ws's last look at its checks came to (wait.go).
 	Watch *Watch `toml:"watch,omitempty" json:"watch,omitempty"`
+	// Phase is the phase it's in, for a step whose kind is a machine
+	// (kind.go): kept as its kind gives it, from when the mission reaches
+	// it.
+	Phase *StepPhase `toml:"phase,omitempty" json:"phase,omitempty"`
 }
 
 // StageState is a stage with its progress.

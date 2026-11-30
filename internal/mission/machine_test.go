@@ -132,3 +132,60 @@ func TestMachineOf(t *testing.T) {
 		}
 	}
 }
+
+// A step whose kind is a machine keeps its phase, and the mission read as
+// a machine says it, and where it and what the headlines come to
+// disagree.
+func TestMachineOf_KeptPhase(t *testing.T) {
+	now := time.Date(2026, 11, 30, 12, 0, 0, 0, time.UTC)
+	ago := func(d time.Duration) *time.Time { t := now.Add(-d); return &t }
+	at := func(params string, p *StepPhase, edit func(s *Snapshot)) Snapshot {
+		m, st := waitAt(t, params)
+		m.Stages = []StageRecord{
+			{Text: m.Plan.Steps[0].Text, N: 1, Of: 3, Accepted: ago(26 * time.Hour)},
+			{Text: st.Text, N: 2, Of: 3, Watch: &Watch{Since: now.Add(-25 * time.Hour)}, Phase: p},
+		}
+		s := Snapshot{M: m, State: Active, Now: now}
+		if edit != nil {
+			edit(&s)
+		}
+		return s
+	}
+	waiting := &StepPhase{Name: WaitWaiting, Yield: outsideYield("the platform team"), Epoch: 1, Since: now.Add(-25 * time.Hour)}
+	happened := &StepPhase{Name: WaitHappened, Yield: askYou, Epoch: 2, Since: now.Add(-25 * time.Hour)}
+
+	// With no phase kept, a wait that's stood a day reads as yours, as it
+	// did; kept, it's yours once its kind has said so.
+	for _, c := range []struct {
+		name  string
+		p     *StepPhase
+		court Court
+	}{{"none kept", nil, CourtYou}, {"kept as waiting", waiting, CourtOutside}, {"kept as happened", happened, CourtYou}} {
+		s := at(waitNobody, c.p, nil)
+		yieldsKeepTheRule(t, c.name, s)
+		m := MachineOf(s)
+		if h := Resolve(s)[0]; h.Court != c.court || m.Route.Path == "" {
+			t.Errorf("%s: reads as %s (%s)", c.name, h.Court, h.Text)
+		}
+		if (m.Kept == nil) != (c.p == nil) || len(m.Problems) != 0 {
+			t.Errorf("%s: kept %+v, problems %+v", c.name, m.Kept, m.Problems)
+		}
+	}
+
+	// Kept as outside, and asked of you at the step: they disagree.
+	m := MachineOf(at(waitNobody, waiting, func(s *Snapshot) {
+		s.M.Tasks = []Task{{N: 1, Kind: TaskYours, Verb: TaskDo, Step: 2, Text: "Deploy it.", By: "ws", At: now}}
+	}))
+	if got := problemKinds(m); !slices.Equal(got, []string{ProblemDrift}) || !strings.Contains(m.Problems[0].Text, "kept as waiting (outside), and reads as to-do (do)") {
+		t.Errorf("asked at a step kept as outside: %+v", m.Problems)
+	}
+
+	// A look ws began and never finished: its phase is past its time.
+	lost := &StepPhase{Name: WaitConfirming, Yield: busyYield(now.Add(-time.Hour)), Epoch: 2, Since: now.Add(-2 * time.Hour), By: "you", Text: "Done"}
+	m = MachineOf(at(waitOnYouCheck, lost, func(s *Snapshot) {
+		s.M.Tasks = []Task{{N: 1, Kind: TaskYours, Verb: TaskDo, Step: 2, Text: "Tag it.", By: "ws", At: now}}
+	}))
+	if got := problemKinds(m); !slices.Equal(got, []string{ProblemOverdue}) || m.Problems[0].Path != "route/step:2/confirming" {
+		t.Errorf("a look that never came back: %+v", m.Problems)
+	}
+}

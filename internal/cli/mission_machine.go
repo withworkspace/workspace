@@ -36,6 +36,7 @@ and what's wrong with it as one:
   masked   where its route stands is yours to move, and no headline says so
   overdue  an agent's or ws's turn ran past its time, and is still marked
   stale    a mark of ws's with no time it must be over by has stood too long
+  drift    the phase a step's record keeps and what its headlines come to disagree
 
 Nothing is changed: it's a read of what the mission's records already say.`,
 		ValidArgsFunction: completeMissionSlugs,
@@ -94,6 +95,9 @@ func formatMachines(ms []missionMachine, problems bool) string {
 	for _, m := range ms {
 		fmt.Fprintf(&b, "%s [%s]\n", m.Slug, m.State)
 		fmt.Fprintf(&b, "  route   %s\n", phaseLine(m.Route))
+		if p := m.Kept; p != nil {
+			fmt.Fprintf(&b, "  kept    %s\n", phaseLine(mission.Phase{Path: fmt.Sprintf("step %d: %s", m.Step, p.Name), Yield: p.Yield, Text: fmt.Sprintf("its %s phase, since %s", ordinal(p.Epoch), p.Since.Local().Format("2 Jan 15:04"))}))
+		}
 		for _, p := range m.Beside {
 			fmt.Fprintf(&b, "  beside  %s\n", phaseLine(p))
 		}
@@ -130,4 +134,17 @@ func nothingOr(n int, word string) string {
 		return "nothing"
 	}
 	return fmt.Sprintf("%d %s", n, plural(n, word))
+}
+
+// ordinal is n as first, second, third, or nth.
+func ordinal(n int) string {
+	switch n {
+	case 1:
+		return "first"
+	case 2:
+		return "second"
+	case 3:
+		return "third"
+	}
+	return fmt.Sprintf("%dth", n)
 }

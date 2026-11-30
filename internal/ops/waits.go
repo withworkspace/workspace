@@ -32,63 +32,11 @@ import (
 // whether something's happened, run every few minutes, not a build.
 const waitCheckTimeout = time.Minute
 
-// reachWait is the mission reaching a Wait step. It says what it did.
+// reachWait is the mission reaching a Wait step: its kind says where it
+// begins, and what's asked of you (mission's waitKind). It says what it
+// did.
 func (w *Workspace) reachWait(m *mission.Mission, done string, st mission.StageState) string {
-	w.Missions.ReachWait(m.Slug, st.N) //nolint:errcheck // since when: the step waits without it
-	on := strings.TrimPrefix(waitsOnWords(st), "waits")
-	watched := ""
-	if st.Step.Watched() {
-		watched = fmt.Sprintf("Workspace watches (%s) and passes the step once it happens", waitCommands(st))
-	}
-	if st.Step.WaitOnYou() {
-		text := fmt.Sprintf("%sStep %d is yours to do: %s", done, st.N, sentence(st.Plain()))
-		if left := w.leftBefore(m); left != "" {
-			text += " " + left
-		}
-		if watched != "" {
-			text += " " + watched + "; or mark done to check now."
-		} else {
-			text += " Mark done once it has happened, with anything the next crew should know (Done: tagged v1.4.0)."
-		}
-		if _, err := w.Missions.AskAtStep(m.Slug, mission.TaskDo, text, st.N, mission.WaitDone); err != nil {
-			return "could not ask the user: " + err.Error()
-		}
-		if watched != "" {
-			return fmt.Sprintf("step %d waits for the user; %s", st.N, watched)
-		}
-		return fmt.Sprintf("step %d waits for the user to mark done", st.N)
-	}
-	if watched != "" {
-		return fmt.Sprintf("step %d waits%s: %s", st.N, on, watched)
-	}
-	return fmt.Sprintf("step %d waits%s, unwatched: passes when marked done (or ws mission accept, once it has happened)", st.N, on)
-}
-
-// waitsOnWords is who a Wait step waits on, as a sentence says it: "waits
-// on npm", or "waits" for one that doesn't say.
-func waitsOnWords(st mission.StageState) string {
-	switch s := st.Step; {
-	case s.Who == mission.WhoOutside && s.Whom != "":
-		return "waits on " + s.Whom
-	case s.Who == mission.WhoCI:
-		return "waits on " + s.WhoSays()
-	case s.Who == mission.WhoYou:
-		return "waits on the user"
-	}
-	return "waits"
-}
-
-// waitCommands is a Wait step's checks, as a sentence names them.
-func waitCommands(st mission.StageState) string {
-	var out []string
-	for _, c := range st.Step.Checks {
-		if c.Heard() {
-			out = append(out, "`"+c.Until+"`")
-			continue
-		}
-		out = append(out, "`"+c.Command+"`")
-	}
-	return strings.Join(out, ", ")
+	return w.enterStep(m, done, st)
 }
 
 // leftBefore is what the crew who last handed off said is left, for a
@@ -174,26 +122,15 @@ func (w *Workspace) waitAt(slug string) (*mission.Mission, mission.StageState, b
 	return m, cur, true
 }
 
-// passWatched passes a watched step whose checks are all met, for ws, and
-// says what it did.
-func (w *Workspace) passWatched(slug string, st mission.StageState) string {
-	m, err := w.Missions.Load(slug)
-	if err != nil {
-		return ""
+// looked puts a look at step st's checks to its kind, for ws: met, the
+// step's passed. e is the epoch of the phase the look was made for.
+func (w *Workspace) looked(slug string, st mission.StageState, results []mission.CheckResult) Advanced {
+	e := mission.StepEvent{Kind: mission.StepLooked, Results: results, Text: lookSaid(results)}
+	if p := st.Phase(); p != nil {
+		e.Epoch = p.Epoch
 	}
-	began := w.stepBegan(m, st.N)
-	said := w.passStep(slug, st.N, "ws", "happened: "+waitCommands(st)+" "+metWord(st), mission.StepWait)
-	if said != "" {
-		w.settleAsked(m, st.N, began, "wait over")
-	}
-	return said
-}
-
-func metWord(st mission.StageState) string {
-	if len(st.Step.Checks) == 1 {
-		return "is met"
-	}
-	return "are met"
+	adv, _ := w.advance(slug, st.N, e, AsWS) // moved on meanwhile: nothing to pass
+	return adv
 }
 
 // CheckWait has ws look at the Wait step the mission is at now, rather
@@ -213,11 +150,12 @@ func (w *Workspace) CheckWait(slug string, by Actor) (string, error) {
 		return "", refused("not-watched", "step %d has no check to run: mark done once it has happened", st.N)
 	}
 	results, met := w.lookAtWait(m, st)
+	adv := w.looked(slug, st, results)
 	if !met {
 		return fmt.Sprintf("Not yet: %s. Still watching.", lookSaid(results)), nil
 	}
-	if said := w.passWatched(slug, st); said != "" {
-		return upperFirst(said) + ".", nil
+	if adv.Passed && adv.Said != "" {
+		return upperFirst(adv.Said) + ".", nil
 	}
 	return "Happened: step moved on.", nil
 }
@@ -255,26 +193,46 @@ func (w *Workspace) CheckWaits() []string {
 			continue
 		}
 		cur, ok := currentStep(w.Missions, m)
-		if !ok || !cur.Step.Watched() || cur.Held() || w.now().Before(cur.Watch().NextLook()) {
+		if !ok || cur.Step.Type != mission.StepWait || cur.Held() {
 			continue
 		}
-		if _, met := w.lookAtWait(m, cur); met {
-			if said := w.passWatched(m.Slug, cur); said != "" {
-				out = append(out, m.Slug+": "+said)
-			}
+		w.tickWait(m, cur)
+		if !cur.Step.Watched() || w.now().Before(cur.Watch().NextLook()) {
+			continue
+		}
+		results, _ := w.lookAtWait(m, cur)
+		if adv := w.looked(m.Slug, cur, results); adv.Passed && adv.Said != "" {
+			out = append(out, m.Slug+": "+adv.Said)
 		}
 	}
 	return out
 }
 
+// tickWait tells a Wait step that time has passed, where that could move
+// it: one nobody's watching, which is yours to say of once it's waited a
+// while or all the mission's work has merged; and one whose look, begun
+// as you marked it done, never came back.
+func (w *Workspace) tickWait(m *mission.Mission, st mission.StageState) {
+	_, _, _, p, _, ok := w.machineStep(m.Slug)
+	if !ok || p.Name != mission.WaitWaiting && p.Name != mission.WaitConfirming {
+		return
+	}
+	e := mission.StepEvent{Kind: mission.StepTick, Now: w.now()}
+	if p.Name == mission.WaitWaiting {
+		e.Landed = w.missionPRView(m).CapsulesLanded
+	}
+	w.advance(m.Slug, st.N, e, AsWS) //nolint:errcheck // moved on meanwhile: nothing to tell
+}
+
 // answerWait answers a Wait on you: Done (alone, or with what you did
 // after it) marks it done, and Pass it passes it whatever its checks say.
-// Marked done, a watched step is looked at first: met, it's passed; unmet,
-// it stays yours, with what the look found. Anything else is answered as
-// at any step of yours (ok false).
+// What follows is its kind's to say (mission's waitKind): marked done, a
+// watched step is looked at first: met, it's passed; unmet, it stays
+// yours, with what the look found. Anything else is answered as at any
+// step of yours (ok false).
 func (w *Workspace) answerWait(m *mission.Mission, t mission.Task, by Actor, text string) (Answered, bool, error) {
 	out := Answered{Slug: m.Slug}
-	note, done := mission.SaysDone(text)
+	_, done := mission.SaysDone(text)
 	pass := strings.EqualFold(text, mission.ChecksPass)
 	if !done && !pass {
 		return out, false, nil
@@ -286,41 +244,15 @@ func (w *Workspace) answerWait(m *mission.Mission, t mission.Task, by Actor, tex
 		out.Next = fmt.Sprintf("step %d already moved on", t.Step)
 		return out, true, nil
 	}
-	if done && cur.Step.Watched() {
-		if results, met := w.lookAtWait(m, cur); !met {
-			if note != "" {
-				w.waitNote(m.Slug, cur, by, note)
-			}
-			text := fmt.Sprintf("Step %d marked done, but checks not met yet: %s. Still watching; mark done again to check now, or pass as is.", cur.N, lookSaid(results))
-			if _, err := w.Missions.AskAtStep(m.Slug, mission.TaskDo, text, cur.N, mission.WaitDone, mission.ChecksPass); err != nil {
-				return out, true, wrap(err)
-			}
-			w.youActed(m.Slug, by)
-			out.Next = fmt.Sprintf("checks not met yet (%s): step %d stays yours, still watching", lookSaid(results), cur.N)
-			return out, true, nil
-		}
+	e := mission.StepEvent{Kind: mission.StepMarkedDone, Text: text}
+	if pass {
+		e.Kind = mission.StepPassedAsIs
 	}
-	if _, _, err := w.Missions.AnswerTask(m.Slug, t.N, text, by.By(), false); err != nil {
-		return out, true, wrap(err)
-	}
-	why := "marked done by the user"
-	switch {
-	case pass:
-		why = "passed by the user, checks as they were"
-	case cur.Step.Watched():
-		why = "marked done by the user, and " + waitCommands(cur) + " " + metWord(cur)
-	}
-	if note != "" {
-		why += ": " + oneLine(note)
-		w.waitNote(m.Slug, cur, by, note)
-	}
-	began := w.stepBegan(m, cur.N)
-	acc, err := w.acceptStage(m.Slug, by, why)
+	adv, err := w.advance(m.Slug, cur.N, e, by)
 	if err != nil {
 		return out, true, err
 	}
-	w.settleAsked(m, cur.N, began, "marked done")
-	out.Next = acc.Next
+	out.Next = adv.Said
 	return out, true, nil
 }
 

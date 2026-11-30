@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"slices"
 	"strings"
-	"time"
 
 	"github.com/withworkspace/workspace/internal/conversation"
 	"github.com/withworkspace/workspace/internal/mission"
@@ -40,21 +39,16 @@ func (a Accepted) String() string {
 // kept as a decision too: the crew after are told those.
 func (w *Workspace) AcceptStage(slug string, by Actor, why string) (Accepted, error) {
 	why = strings.TrimSpace(why)
-	m, wait, atWait := w.waitAt(slug)
-	var began time.Time
-	if atWait {
-		began = w.stepBegan(m, wait.N)
+	if _, wait, atWait := w.waitAt(slug); atWait && (by.Kind == You || by.Kind == Orchestrator) {
+		// Its kind's to say (mission's waitKind): passed, what you said of
+		// it is kept, and what the orchestrator asked at it (has it
+		// happened, what to do meanwhile) is settled.
+		adv, err := w.advance(slug, wait.N, mission.StepEvent{Kind: mission.StepAccepted, Text: why}, by)
+		if !errors.Is(err, errStepMoved) {
+			return adv.Accepted, err
+		}
 	}
-	acc, err := w.acceptStage(slug, by, why)
-	if err == nil && atWait && by.IsYou() && why != "" {
-		w.waitNote(slug, wait, by, why)
-	}
-	if err == nil && atWait {
-		// What the orchestrator asked at the Wait (has it happened, what
-		// to do meanwhile) is settled by its passing.
-		w.settleAsked(m, wait.N, began, "marked done")
-	}
-	return acc, err
+	return w.acceptStage(slug, by, why)
 }
 
 // acceptStage is AcceptStage, for a why that's ws's own words.
@@ -129,7 +123,7 @@ func orchestratorMayAccept(store mission.Store, m *mission.Mission) error {
 		return refused("checkpoint", "step %d waits on the user, for something they do themselves: only they say it's done (ws has asked them). There's nothing for you to do until they have: note that it waits for them", cur.N)
 	}
 	if cur.Step.Watched() && !cur.Watch().Met() {
-		return refused("watched", "step %d is watched: ws runs its check (%s) every few minutes, and passes the step once it's met (%s). There's nothing for you to accept: note what it waits on", cur.N, waitCommands(cur), firstNonEmpty(cur.Watch().Summary(), "it hasn't looked yet"))
+		return refused("watched", "step %d is watched: ws runs its check (%s) every few minutes, and passes the step once it's met (%s). There's nothing for you to accept: note what it waits on", cur.N, mission.WaitCommands(cur), firstNonEmpty(cur.Watch().Summary(), "it hasn't looked yet"))
 	}
 	switch cur.Step.Who {
 	case mission.WhoYou:

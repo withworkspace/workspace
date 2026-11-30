@@ -1,0 +1,222 @@
+package mission
+
+import (
+	"slices"
+	"strings"
+	"testing"
+	"time"
+)
+
+// waitAt is a mission at step 2 of a plan, a Wait with the parameters
+// given, and that step.
+func waitAt(t *testing.T, params string) (*Mission, StageState) {
+	t.Helper()
+	plan, err := ParsePlan("## Z\n- Released.\n## Stops early\n- None.\n## Steps\n"+
+		"1. Work: Build it.\n   - in: `api`\n2. Wait: **Release.** The release is tagged.\n"+params+
+		"3. Work: Move on to it.\n   - in: `api`\n", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	m := &Mission{Slug: "s", Title: "T", Plan: plan}
+	states, _ := m.StageProgress("")
+	return m, states[1]
+}
+
+func effectKinds(fs []Effect) []string {
+	var out []string
+	for _, f := range fs {
+		out = append(out, f.Kind)
+	}
+	return out
+}
+
+const (
+	waitOnYou      = "   - on: you\n"
+	waitOnYouCheck = "   - on: you\n   - check: `test -f released` passes\n"
+	waitWatched    = "   - on: the release workflow\n   - check: `test -f released` passes\n"
+	waitNobody     = "   - on: the platform team\n"
+)
+
+// A Wait begins where who it's on and whether it's watched put it, and
+// asks you only where it's yours.
+func TestWaitKind_Enter(t *testing.T) {
+	cases := []struct {
+		name, params string
+		phase        string
+		yield        YieldKind
+		who          string
+		effects      []string
+		asks, said   string
+	}{
+		{"on you", waitOnYou, WaitToDo, YieldDo, "", []string{EffectWatch, EffectAsk},
+			"Step 1 is done. Step 2 is yours to do: Release. The release is tagged. Left: tag it. Mark done once it has happened", "step 2 waits for the user to mark done"},
+		{"on you, watched", waitOnYouCheck, WaitToDo, YieldDo, "", []string{EffectWatch, EffectAsk},
+			"Workspace watches (`test -f released`) and passes the step once it happens; or mark done to check now.", "step 2 waits for the user; Workspace watches"},
+		{"on someone else, watched", waitWatched, WaitWatching, YieldOutside, "the release workflow", []string{EffectWatch},
+			"", "step 2 waits on the release workflow: Workspace watches (`test -f released`)"},
+		{"on someone else, nobody watching", waitNobody, WaitWaiting, YieldOutside, "the platform team", []string{EffectWatch},
+			"", "step 2 waits on the platform team, unwatched: passes when marked done"},
+	}
+	for _, c := range cases {
+		m, st := waitAt(t, c.params)
+		next := waitKind{}.Enter(StepCtx{M: m, Step: st, Done: "Step 1 is done. ", Left: "Left: tag it."})
+		if next.Phase == nil || next.Phase.Name != c.phase || next.Phase.Yield.Kind != c.yield || next.Phase.Yield.Who != c.who || next.Exit != nil {
+			t.Errorf("%s: begins in %+v (exit %+v), want %s, %s %q", c.name, next.Phase, next.Exit, c.phase, c.yield, c.who)
+		}
+		if got := effectKinds(next.Effects); !slices.Equal(got, c.effects) {
+			t.Errorf("%s: effects %v, want %v", c.name, got, c.effects)
+		}
+		if !strings.Contains(next.Said, c.said) {
+			t.Errorf("%s: said %q, want it to say %q", c.name, next.Said, c.said)
+		}
+		if c.asks == "" {
+			continue
+		}
+		ask := next.Effects[len(next.Effects)-1]
+		if ask.Verb != TaskDo || !slices.Equal(ask.Options, []string{WaitDone}) || !strings.Contains(ask.Text, c.asks) {
+			t.Errorf("%s: asks %+v, want it to say %q", c.name, ask, c.asks)
+		}
+	}
+}
+
+// What happens at a Wait, by the phase it's in: where it goes, what ws is
+// to do, and whether it's passed, by whom and why.
+func TestWaitKind_On(t *testing.T) {
+	now := time.Date(2026, 11, 30, 12, 0, 0, 0, time.UTC)
+	met := []CheckResult{{Check: "`test -f released` passes", Result: CheckMet}}
+	unmet := []CheckResult{{Check: "`test -f released` passes", Result: CheckUnmet}}
+	phase := func(name string, y Yield) StepPhase {
+		return StepPhase{Name: name, Yield: y, Epoch: 1, Since: now.Add(-time.Hour)}
+	}
+	confirming := StepPhase{Name: WaitConfirming, Yield: busyYield(now.Add(confirmWithin)), Epoch: 2, Since: now, By: "you", Text: "Done: tagged v2"}
+
+	cases := []struct {
+		name, params string
+		at           StepPhase
+		e            StepEvent
+		phase        string // the phase it goes to; "" stays
+		yield        YieldKind
+		effects      []string
+		by, why      string // its exit; "" none
+		settled      string
+		after        []string
+		said         string
+	}{
+		{name: "a look, met, passes it for ws", params: waitWatched, at: phase(WaitWatching, outsideYield("the release workflow")),
+			e: StepEvent{Kind: StepLooked, Results: met}, by: "ws", why: "happened: `test -f released` is met", settled: "wait over"},
+		{name: "a look, unmet, leaves it", params: waitWatched, at: phase(WaitWatching, outsideYield("the release workflow")),
+			e: StepEvent{Kind: StepLooked, Results: unmet}},
+		{name: "a look with nothing looked at leaves it", params: waitWatched, at: phase(WaitWatching, outsideYield("the release workflow")),
+			e: StepEvent{Kind: StepLooked}},
+		{name: "a look, met, passes one that's yours to do too", params: waitOnYouCheck, at: phase(WaitToDo, doYou),
+			e: StepEvent{Kind: StepLooked, Results: met}, by: "ws", why: "happened: `test -f released` is met", settled: "wait over"},
+		{name: "marked done, not watched, passes it with what you said", params: waitOnYou, at: phase(WaitToDo, doYou),
+			e:       StepEvent{Kind: StepMarkedDone, By: "you", Text: "Done: tagged v2"},
+			effects: []string{EffectAnswered, EffectNote}, by: "you", why: "marked done by the user: tagged v2", settled: "marked done"},
+		{name: "marked done, watched, has ws look first", params: waitOnYouCheck, at: phase(WaitToDo, doYou),
+			e:     StepEvent{Kind: StepMarkedDone, By: "you", Text: "Done: tagged v2"},
+			phase: WaitConfirming, yield: YieldBusy, effects: []string{EffectLook}},
+		{name: "that look, unmet, leaves it yours and asks again", params: waitOnYouCheck, at: confirming,
+			e:     StepEvent{Kind: StepLooked, Results: unmet, Text: "`test -f released` passes (failed (exit 1))"},
+			phase: WaitToDo, yield: YieldDo, effects: []string{EffectNote, EffectAsk, EffectActed},
+			said: "checks not met yet (`test -f released` passes (failed (exit 1))): step 2 stays yours, still watching"},
+		{name: "that look, met, passes it for you", params: waitOnYouCheck, at: confirming,
+			e:       StepEvent{Kind: StepLooked, Results: met},
+			effects: []string{EffectAnswered, EffectNote}, by: "you", why: "marked done by the user, and `test -f released` is met: tagged v2", settled: "marked done"},
+		{name: "passed as is", params: waitOnYouCheck, at: phase(WaitToDo, doYou),
+			e:       StepEvent{Kind: StepPassedAsIs, By: "you", Text: "Pass it"},
+			effects: []string{EffectAnswered}, by: "you", why: "passed by the user, checks as they were", settled: "marked done"},
+		{name: "accepted by you, with what you said kept once it's passed", params: waitNobody, at: phase(WaitWaiting, outsideYield("the platform team")),
+			e:  StepEvent{Kind: StepAccepted, By: "you", Text: "deployed to prd at 14:02"},
+			by: "you", why: "deployed to prd at 14:02", settled: "marked done", after: []string{EffectNote}},
+		{name: "accepted by the orchestrator", params: waitNobody, at: phase(WaitWaiting, outsideYield("the platform team")),
+			e:  StepEvent{Kind: StepAccepted, By: "orchestrator", Text: "the deploy's log shows it"},
+			by: "orchestrator", why: "the deploy's log shows it", settled: "marked done"},
+		{name: "time passing leaves a wait that's young", params: waitNobody, at: phase(WaitWaiting, outsideYield("the platform team")),
+			e: StepEvent{Kind: StepTick, Now: now}},
+		{name: "a wait nobody watches is yours to say of once it's waited a while", params: waitNobody,
+			at:    StepPhase{Name: WaitWaiting, Yield: outsideYield("the platform team"), Epoch: 1, Since: now.Add(-StaleWait)},
+			e:     StepEvent{Kind: StepTick, Now: now},
+			phase: WaitHappened, yield: YieldAsk},
+		{name: "or once all the mission's work has merged", params: waitNobody, at: phase(WaitWaiting, outsideYield("the platform team")),
+			e:     StepEvent{Kind: StepTick, Now: now, Landed: true},
+			phase: WaitHappened, yield: YieldAsk},
+		{name: "a watched wait isn't, however long", params: waitWatched,
+			at: StepPhase{Name: WaitWatching, Yield: outsideYield("the release workflow"), Epoch: 1, Since: now.Add(-3 * StaleWait)},
+			e:  StepEvent{Kind: StepTick, Now: now, Landed: true}},
+		{name: "a look that's still within its time is waited for", params: waitOnYouCheck, at: confirming,
+			e: StepEvent{Kind: StepTick, Now: now.Add(time.Minute)}},
+		{name: "a look that never came back is made again", params: waitOnYouCheck, at: confirming,
+			e:     StepEvent{Kind: StepTick, Now: now.Add(confirmWithin + time.Second)},
+			phase: WaitConfirming, yield: YieldBusy, effects: []string{EffectLook}},
+	}
+	for _, c := range cases {
+		m, st := waitAt(t, c.params)
+		next := waitKind{}.On(StepCtx{M: m, Step: st, Now: now}, c.at, c.e)
+		switch {
+		case c.phase == "" && next.Phase != nil:
+			t.Errorf("%s: went to %+v, want it to stay", c.name, next.Phase)
+		case c.phase != "" && (next.Phase == nil || next.Phase.Name != c.phase || next.Phase.Yield.Kind != c.yield):
+			t.Errorf("%s: went to %+v, want %s (%s)", c.name, next.Phase, c.phase, c.yield)
+		}
+		if got := effectKinds(next.Effects); !slices.Equal(got, c.effects) {
+			t.Errorf("%s: effects %v, want %v", c.name, got, c.effects)
+		}
+		switch x := next.Exit; {
+		case c.by == "" && x != nil:
+			t.Errorf("%s: passed (%+v), want it not to be", c.name, x)
+		case c.by != "" && (x == nil || x.By != c.by || x.Why != c.why || x.Settled != c.settled || !slices.Equal(effectKinds(x.After), c.after)):
+			t.Errorf("%s: exit %+v, want by %s, %q, settled %q, then %v", c.name, x, c.by, c.why, c.settled, c.after)
+		}
+		if c.said != "" && next.Said != c.said {
+			t.Errorf("%s: said %q, want %q", c.name, next.Said, c.said)
+		}
+	}
+
+	// The look ws makes for you carries what you said: who, and their words.
+	m, st := waitAt(t, waitOnYouCheck)
+	next := waitKind{}.On(StepCtx{M: m, Step: st, Now: now}, phase(WaitToDo, doYou), StepEvent{Kind: StepMarkedDone, By: "you", Text: "Done: tagged v2"})
+	if p := next.Phase; p == nil || p.By != "you" || p.Text != "Done: tagged v2" || !p.Yield.Until.Equal(now.Add(confirmWithin)) {
+		t.Errorf("confirming = %+v", p)
+	}
+}
+
+// A step reached before phases were kept is in the phase its record and
+// the mission's tasks show.
+func TestWaitKind_Adopt(t *testing.T) {
+	since := time.Date(2026, 11, 29, 9, 0, 0, 0, time.UTC)
+	for _, c := range []struct {
+		name, params string
+		asked        bool
+		phase        string
+		yield        YieldKind
+	}{
+		{"on you", waitOnYou, true, WaitToDo, YieldDo},
+		{"watched", waitWatched, false, WaitWatching, YieldOutside},
+		{"nobody watching", waitNobody, false, WaitWaiting, YieldOutside},
+		{"on someone else, and asked of you since", waitWatched, true, WaitToDo, YieldDo},
+	} {
+		m, st := waitAt(t, c.params)
+		st.Record = &StageRecord{Watch: &Watch{Since: since}}
+		if c.asked {
+			m.Tasks = []Task{{N: 1, Kind: TaskYours, Verb: TaskDo, Step: 2, Text: "Tag it."}}
+		}
+		p := waitKind{}.Adopt(StepCtx{M: m, Step: st})
+		if p.Name != c.phase || p.Yield.Kind != c.yield || !p.Since.Equal(since) || p.Epoch != 0 {
+			t.Errorf("%s: adopted as %+v, want %s (%s) since it was reached", c.name, p, c.phase, c.yield)
+		}
+	}
+}
+
+func TestKindOf(t *testing.T) {
+	_, st := waitAt(t, waitOnYou)
+	if _, ok := KindOf(st.Step); !ok {
+		t.Error("a Wait isn't a machine")
+	}
+	if _, ok := KindOf(&Step{Type: StepWork}); ok {
+		t.Error("a Work step is a machine already")
+	}
+	if _, ok := KindOf(nil); ok {
+		t.Error("a brief's stage is a machine")
+	}
+}

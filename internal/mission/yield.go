@@ -29,13 +29,13 @@ const (
 // Yield is what a phase waits in: how, on whom, and, for an agent or ws,
 // by when it must be over, if anything says.
 type Yield struct {
-	Kind YieldKind `json:"kind,omitempty"`
+	Kind YieldKind `toml:"kind,omitempty" json:"kind,omitempty"`
 	// Who is the agent (a crew's id, or a role: orchestrator, planner,
 	// judge) or who's outside.
-	Who string `json:"who,omitempty"`
+	Who string `toml:"who,omitempty" json:"who,omitempty"`
 	// Until is when an agent's or ws's turn must be over by: past it,
 	// it's no longer theirs. Zero when nothing says.
-	Until time.Time `json:"until,omitzero"`
+	Until time.Time `toml:"until,omitzero" json:"until,omitzero"`
 }
 
 // Court is whose court a yield puts a mission in. Nothing (an ended or

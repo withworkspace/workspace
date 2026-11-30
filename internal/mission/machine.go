@@ -36,6 +36,11 @@ type Machine struct {
 	Route Phase `json:"route"`
 	// Step is the step of its plan it's at; 0 when it's at none.
 	Step int `json:"step,omitempty"`
+	// Kept is the phase the step's record keeps, for a step whose kind
+	// is a machine (kind.go): what its kind last said, where the route's
+	// phase is what its headlines come to. Nil for a kind that isn't one,
+	// or a step reached before phases were kept.
+	Kept *StepPhase `json:"kept,omitempty"`
 	// Beside is what else it's in, beside its route, most pressing
 	// first: crew, questions, documents' threads, conversations, pull
 	// requests that aren't its step's.
@@ -58,6 +63,10 @@ const (
 	// ProblemStale: a mark of ws's with nothing to say when it's over
 	// has stood longer than StaleMark.
 	ProblemStale = "stale"
+	// ProblemDrift: the phase its step's record keeps waits in one court,
+	// and what its headlines come to at that step in another: the kept
+	// machine and the worked-out one disagree.
+	ProblemDrift = "drift"
 )
 
 // StaleMark is how long a mark of ws's that has no time it must be over
@@ -123,6 +132,24 @@ func MachineOf(s Snapshot) Machine {
 		}
 	}
 	m.Problems = append(m.Problems, s.markProblems()...)
+	if st, ok := s.currentStep(); ok && m.Step > 0 && s.State != Parked {
+		m.Kept = st.Phase()
+	}
+	if p := m.Kept; p != nil {
+		at, on := StepOfPath(m.Route.Path)
+		switch {
+		case p.Yield.Kind == YieldBusy || p.Yield.Kind == YieldAgent:
+			// A turn of ws's or an agent's: what's raised meanwhile isn't
+			// its to say, but it has a time to be over by.
+			if !p.Yield.Until.IsZero() && s.now().After(p.Yield.Until) {
+				m.Problems = append(m.Problems, Problem{Kind: ProblemOverdue, Path: stepPath(m.Step, p.Name), Since: p.Since,
+					Text: fmt.Sprintf("step %d's %s was to be over %s ago, and is still its phase", m.Step, p.Name, Elapsed(s.now().Sub(p.Yield.Until)))})
+			}
+		case on && at == m.Step && p.Yield.Court() != m.Route.Yield.Court():
+			m.Problems = append(m.Problems, Problem{Kind: ProblemDrift, Path: stepPath(m.Step, p.Name), Since: p.Since,
+				Text: fmt.Sprintf("step %d is kept as %s (%s), and reads as %s (%s)", m.Step, p.Name, p.Yield.Kind, m.Route.Name, m.Route.Yield.Kind)})
+		}
+	}
 	return m
 }
 

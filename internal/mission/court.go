@@ -1102,12 +1102,18 @@ func (s Snapshot) stepWaitHeadline(st StageState) Headline {
 			Text:   fmt.Sprintf("Step %d %s: %s Watching (%s); %s", st.N, who, what, checkCommands(st.Step.Checks), looked),
 			Action: done}
 	}
-	if s.CapsulesLanded {
+	landed, stale := s.CapsulesLanded, !since.IsZero() && s.now().Sub(since) >= StaleWait
+	if p := st.Phase(); p != nil {
+		// Its phase is kept: it's yours to say of once its kind has said
+		// so (waitKind, as time passes), and not before.
+		landed, stale = landed && p.Name == WaitHappened, p.Name == WaitHappened
+	}
+	if landed {
 		return Headline{Yield: askYou, Path: stepPath(st.N, "happened"), Kind: KindAccept, Label: "✓ accept", By: by, Since: since,
 			Text:   fmt.Sprintf("Step %d %s: %s All pull requests merged and all capsules landed: mark done if that was the wait", st.N, who, what),
 			Action: done}
 	}
-	if !since.IsZero() && s.now().Sub(since) >= StaleWait {
+	if stale {
 		return Headline{Yield: askYou, Path: stepPath(st.N, "happened"), Kind: KindAccept, Label: "? happened", By: by, Since: since,
 			Text:   fmt.Sprintf("Step %d has waited %s%s: %s Not watched: has it happened? Mark done if so", st.N, waitedFor(s.now().Sub(since)), strings.TrimPrefix(who, "waits"), what),
 			Action: done}

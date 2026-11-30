@@ -1,0 +1,186 @@
+package mission
+
+import "time"
+
+// Step kinds as machines. A kind of step that's one says, as a table,
+// what phase a step of it is in and what follows from what happens there:
+// reached (Enter), then each event (On), until it exits, passed or
+// skipped. It reads, and decides; it does nothing itself. What's to be
+// done about it (a question asked of you, a look at its checks, a note
+// kept) it gives back as effects, which ws runs (ops' advance), and what
+// those come to reaches it as the next event.
+//
+// The phase is kept on the step's record (StageRecord.Phase), so where a
+// step stands is said, not worked out again from what's around it. A
+// kind that isn't a machine yet is reached and passed as before
+// (ops' reachStep): KindOf says which are.
+
+// StepPhase is the phase a step is in, for a step whose kind is a
+// machine: what the kind calls it, how it waits, and since when.
+type StepPhase struct {
+	Name  string `toml:"name" json:"name"`
+	Yield Yield  `toml:"yield" json:"yield"`
+	// Epoch counts the step's phases, from 1: an event made for one that's
+	// since been left (a look begun before you marked it done) says which
+	// it was for, and is dropped.
+	Epoch int       `toml:"epoch" json:"epoch"`
+	Since time.Time `toml:"since" json:"since"`
+	// By and Text are who brought it here and what they said as they did,
+	// where what follows needs them (your answer, kept while ws looks).
+	By   string `toml:"by,omitempty" json:"by,omitempty"`
+	Text string `toml:"text,omitempty" json:"text,omitempty"`
+}
+
+// What happens at a step.
+const (
+	// StepLooked: ws looked at its checks. Results is what they came to,
+	// Text that in words.
+	StepLooked = "looked"
+	// StepMarkedDone: someone said what it waits for has happened, or
+	// that they've done it. Text is what they said.
+	StepMarkedDone = "marked-done"
+	// StepPassedAsIs: you passed it whatever its checks say.
+	StepPassedAsIs = "passed-as-is"
+	// StepAccepted: it was accepted outright (ws mission accept, or a
+	// headline's "mark done"). Text is why.
+	StepAccepted = "accepted"
+	// StepTick: time passed. Now is the time, and Landed whether all the
+	// mission's work has merged or landed.
+	StepTick = "tick"
+)
+
+// StepEvent is something that happened at a step.
+type StepEvent struct {
+	Kind    string
+	By      string // you, ws, orchestrator
+	Text    string
+	Results []CheckResult
+	// Epoch is the phase it was made for; 0 for whichever it's in.
+	Epoch  int
+	Now    time.Time
+	Landed bool
+}
+
+// What ws does for a step, as its kind asks.
+const (
+	// EffectWatch: start waiting for what it waits on, from now.
+	EffectWatch = "watch"
+	// EffectAsk: ask you at the step (Verb, Text, Options).
+	EffectAsk = "ask"
+	// EffectLook: look at its checks now; what they come to is a
+	// StepLooked.
+	EffectLook = "look"
+	// EffectNote: keep Text, what By said as it passed, as a decision.
+	EffectNote = "note"
+	// EffectAnswered: the step's task is answered with Text, by By.
+	EffectAnswered = "answered"
+	// EffectActed: you acted on the mission.
+	EffectActed = "acted"
+)
+
+// Effect is one thing for ws to do.
+type Effect struct {
+	Kind    string
+	Verb    string
+	Text    string
+	Options []string
+	By      string
+}
+
+// StepExit is a step leaving its kind's machine: passed, by whom and
+// why. Settled says how, for what the orchestrator asked at it
+// meanwhile, which its passing settles.
+type StepExit struct {
+	By      string
+	Why     string
+	Settled string
+	// After is what ws does once it has passed: not if it couldn't be.
+	After []Effect
+}
+
+// Next is what follows an event: the phase the step's now in (nil where
+// it stays), what ws is to do, and its exit, if it's leaving. Said is
+// what happened, in words.
+type Next struct {
+	Phase   *StepPhase
+	Effects []Effect
+	Exit    *StepExit
+	Said    string
+}
+
+// StepCtx is what a kind reads of the step it's asked about.
+type StepCtx struct {
+	M    *Mission
+	Step StageState
+	Now  time.Time
+	// Done is what's to be said of the step before, as this one's
+	// reached ("Step 1 is done. "), and Left what the crew who last
+	// handed off said is left to do.
+	Done, Left string
+}
+
+// StepKind is a kind of step, as a machine.
+type StepKind interface {
+	// Enter is the step reached: the phase it begins in.
+	Enter(c StepCtx) Next
+	// On is an event at a step in phase p.
+	On(c StepCtx, p StepPhase, e StepEvent) Next
+	// Adopt is the phase of a step reached before phases were kept, as
+	// its record and the mission's tasks show it.
+	Adopt(c StepCtx) StepPhase
+}
+
+// KindOf is the machine a step's kind is, for the kinds that are one.
+func KindOf(st *Step) (StepKind, bool) {
+	if st == nil {
+		return nil, false
+	}
+	switch st.Type {
+	case StepWait:
+		return waitKind{}, true
+	}
+	return nil, false
+}
+
+// Phase is the step's phase, for a step whose kind is a machine: nil
+// before the mission reaches it, or for one reached before phases were
+// kept.
+func (s StageState) Phase() *StepPhase {
+	if s.Record == nil {
+		return nil
+	}
+	return s.Record.Phase
+}
+
+// SetPhase keeps step n's phase, as its kind gave it: its epoch is the
+// one after the phase it leaves. was is the epoch the caller read (0 for
+// none kept): a step that's moved on, or whose phase changed meanwhile,
+// is left as it is (ErrStageMoved).
+func (s Store) SetPhase(slug string, n, was int, p StepPhase) (StepPhase, error) {
+	brief, _ := s.ReadBrief(slug)
+	_, err := s.Update(slug, func(m *Mission) error {
+		states, _ := m.StageProgress(brief)
+		st, err := PickStage(states, n)
+		if err != nil {
+			return err
+		}
+		if !st.Current {
+			return ErrStageMoved
+		}
+		r := recordFor(m, m.Route(brief), st.Stage)
+		at := 0
+		if r.Phase != nil {
+			at = r.Phase.Epoch
+		}
+		if at != was {
+			return ErrStageMoved
+		}
+		p.Epoch = at + 1
+		if p.Since.IsZero() {
+			p.Since = now()
+		}
+		r.Phase = &p
+		return nil
+	})
+	return p, err
+}
