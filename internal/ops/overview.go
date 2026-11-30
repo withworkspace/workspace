@@ -187,6 +187,7 @@ func (w *Workspace) missionItem(ws *workspace.Workspace, idx PRIndex, m *mission
 	snap := MissionSnapshot(v, brief, events, rrs, docThreadCourt(ws, v, brief, talks, threads), off)
 	hs := mission.Resolve(snap)
 	it.Headline, it.At = hs[0], snap.Position()
+	w.noteMachine(snap)
 	it.Act = leadAct(snap, hs, talks)
 	it.YourTurn = yourTurns(threads)
 	for _, c := range v.Capsules {

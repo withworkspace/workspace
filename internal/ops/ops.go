@@ -63,6 +63,9 @@ type Workspace struct {
 	caps capsuleKeeper
 	// runs is where every run stands, kept by the daemon (runskeeper.go).
 	runsKept runs.Keeper
+	// machine is the problems the daemon has said of each mission read as
+	// a machine (machine.go).
+	machine machineSaid
 	// overview is each mission's row in the workspace's view, kept till
 	// what it's built from moves (overview_kept.go).
 	overview keptOverview

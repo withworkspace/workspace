@@ -420,6 +420,7 @@ func TestResolve_EveryMissionIsInOneCourt(t *testing.T) {
 		hs := Resolve(s)
 		cardsKeepTheRule(t, c.name, s, hs)
 		yieldsKeepTheRule(t, c.name, s)
+		machineKeepsTheRule(t, c.name, s)
 		if len(hs) == 0 {
 			t.Errorf("%s: no headline", c.name)
 			continue

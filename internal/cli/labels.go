@@ -201,6 +201,7 @@ var labels = map[string]string{
 	"mission reply":            "Drafting a reply on {1}",
 	"mission resume-with":      "Carrying {1} on",
 	"mission show":             "Reading the mission",
+	"mission machine":          "Reading missions as machines",
 	"mission skip":             "Skipping the step",
 	"mission start":            "Starting the step",
 	"mission title":            "Naming the mission",
