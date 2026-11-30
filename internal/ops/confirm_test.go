@@ -290,3 +290,71 @@ func TestRaisedMission_SetUpBehind(t *testing.T) {
 		t.Errorf("after the job: %+v, capsules %+v, to brief %v", m.SettingUp, m.Capsules, m.ToBrief())
 	}
 }
+
+// Confirming a mission's brief and plan is the go-ahead: the briefing
+// agent is told quietly, not woken, so crew starting is the one thing
+// the mission shows, not that and its agent's reply. Set up behind, in
+// the daemon, it's the go-ahead too. A plan accepted while the mission's
+// still to brief isn't: the agent's woken, as it has the brief to write.
+func TestGoAhead_BriefingAgentToldQuietly(t *testing.T) {
+	plan := "## Z\n- Fixed.\n## Stops early\n- None.\n## Steps\n1. Work: **Find it.** Find the flake.\n   - in: `frontend`\n2. Review: **Check.** What's found.\n"
+	for _, tc := range []struct {
+		name   string
+		behind bool // set up behind, as in the daemon
+		alone  bool // the plan proposed alone, the brief unwritten
+		wakes  bool
+	}{
+		{name: "brief and plan"},
+		{name: "set up behind", behind: true},
+		{name: "plan, still to brief", alone: true, wakes: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			w, _, _ := reposFixture(t, plan)
+			var woken []string
+			w.opts.Jobs = JobsOf(func(j job.Job) {
+				if j.Kind == job.Answer {
+					woken = append(woken, j.Mission+"/"+j.ID)
+				}
+			}, job.Answer, job.SetUp)
+			if tc.behind {
+				w.opts.Outbox = &outbox.Queue{Root: w.Root()}
+			}
+			m, err := w.Missions.CreateBriefing("the flaky test")
+			if err != nil {
+				t.Fatal(err)
+			}
+			talks := conversation.For(w.Root(), m.Slug)
+			c, err := talks.OpenBriefing("the flaky test", time.Now())
+			if err != nil {
+				t.Fatal(err)
+			}
+			talks.Say(c.ID, conversation.Turn{By: conversation.Agent, At: time.Now(), Body: "Proposed."})
+			p := conversation.Proposal{Kind: conversation.ProposePlan, By: conversation.Agent, Plan: plan}
+			if !tc.alone {
+				was, _ := w.Missions.ReadBrief(m.Slug)
+				p = conversation.Proposal{Kind: conversation.ProposeBrief, By: conversation.Agent, Title: "Flaky test", Brief: "## Goal\nThe flaky test passes.\n", Was: was, Plan: plan}
+			}
+			if c, err = talks.Propose(c.ID, p); err != nil {
+				t.Fatal(err)
+			}
+			if _, _, err := w.SettleProposal(m.Slug, c.ID, len(c.Proposals), true, ProposalEdits{}); err != nil {
+				t.Fatal(err)
+			}
+			c, _ = talks.Load(c.ID)
+			turn := c.Turns[len(c.Turns)-1]
+			if turn.Origin != conversation.ProposalOrigin(len(c.Proposals)) || !strings.HasPrefix(turn.Body, "Accepted proposal") {
+				t.Fatalf("the last turn isn't the settled one: %+v", turn)
+			}
+			if turn.Quiet == tc.wakes {
+				t.Errorf("quiet %v, want %v", turn.Quiet, !tc.wakes)
+			}
+			want := []string{}
+			if tc.wakes {
+				want = []string{m.Slug + "/" + c.ID}
+			}
+			if !slices.Equal(append([]string{}, woken...), want) {
+				t.Errorf("woken: %q, want %q", woken, want)
+			}
+		})
+	}
+}
