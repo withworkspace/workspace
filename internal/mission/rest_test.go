@@ -77,11 +77,11 @@ func TestStore_RestsAStepInEveryWrite(t *testing.T) {
 	}
 
 	// In the middle of something, it stays, whatever's written.
-	keep(crewPhase(CrewStepChecking, "", now().Add(time.Hour)))
+	keep(crewPhase(CrewStepSettling, "c1", time.Time{}))
 	s.StartCrew(slug, "shell", "")
 	s.Ask(slug, "Retry?", "orchestrator")
-	if p := keptPhase(t, s, slug, 1); p.Name != CrewStepChecking || p.Epoch != 5 {
-		t.Errorf("while it's checked = %+v", p)
+	if p := keptPhase(t, s, slug, 1); p.Name != CrewStepSettling || p.Epoch != 5 {
+		t.Errorf("while it waits on its crew's turn = %+v", p)
 	}
 
 	// A step the mission isn't at is nobody's to move.
@@ -94,7 +94,7 @@ func TestStore_RestsAStepInEveryWrite(t *testing.T) {
 	if err := s.AtStep(slug, 1, nil, func(*Mission, StageState) (*StepPhase, error) { return nil, refused }); !errors.Is(err, refused) {
 		t.Errorf("a decision that errs: %v", err)
 	}
-	if p := keptPhase(t, s, slug, 1); p.Name != CrewStepChecking || p.Epoch != 5 {
+	if p := keptPhase(t, s, slug, 1); p.Name != CrewStepSettling || p.Epoch != 5 {
 		t.Errorf("after a decision that erred = %+v", p)
 	}
 }

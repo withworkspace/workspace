@@ -93,9 +93,6 @@ func (w *Workspace) orchestratorSetup(r *OrchestratorRun) (*mission.Mission, har
 // run once more, told its shell works; one that still does nothing (or
 // couldn't run) puts the mission in your court, with what it said.
 func (w *Workspace) Orchestrate(r OrchestratorRun) error {
-	// Once its run's no longer marked, the step the mission's at is told
-	// it's over.
-	defer w.tell(r.Slug, mission.StepEvent{Kind: mission.StepOrchestrated}, AsWS)
 	// The run marked as underway when it was asked for ends however
 	// this finishes, but for ws going first: still marked, it's run again
 	// by the daemon after (reconcileJobs).

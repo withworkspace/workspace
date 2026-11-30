@@ -74,7 +74,6 @@ func TestWalk_AMissionThroughEveryKindOfStep(t *testing.T) {
 	at(t, w, 1, mission.CrewStepDeciding)
 	// Its run over, with nothing done.
 	w.Missions.EndOrchestrating("cache", *mustLoad(t, w, "cache").Orchestrating)
-	w.tell("cache", mission.StepEvent{Kind: mission.StepOrchestrated}, AsWS)
 	at(t, w, 1, mission.CrewStepIdle)
 	os.WriteFile(filepath.Join(dir, "built"), nil, 0o644)
 	if said := done("c1", "built, this time"); !strings.Contains(said, "passed step 1") {

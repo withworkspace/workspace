@@ -104,10 +104,10 @@ const (
 	// it.
 	StepCrewEnded = "crew-ended"
 	// StepWoke: the orchestrator was asked to look, for Text (its
-	// trigger). Taken: it's looking, until Until.
+	// trigger), and didn't take it: it's off, or it's looked at this
+	// already. (One it takes is marked on the mission's record, which is
+	// where a step that rests on it finds it.)
 	StepWoke = "woke"
-	// StepOrchestrated: the orchestrator's run is over.
-	StepOrchestrated = "orchestrated"
 	// StepUpTried: ws tried to start the step again a level up (OK: it
 	// did, and Said says what).
 	StepUpTried = "step-up-tried"
@@ -133,14 +133,11 @@ type StepEvent struct {
 	Landed bool
 	// Task is the task of yours it answers.
 	Task *Task
-	// Until is the time the orchestrator's run must be over by, for a
-	// StepWoke it took.
-	Until time.Time
 	// Who is the crew it's of, and Said what ws said as it happened.
 	Who, Said string
-	// OK, Taken, Stopped, Unchecked, Settles say how it came out, by its
-	// kind: see each event.
-	OK, Taken, Stopped, Unchecked bool
+	// OK, Stopped and Unchecked say how it came out, by its kind: see
+	// each event.
+	OK, Stopped, Unchecked bool
 	// Settles, for a StepTurnEnded: the step's checks came round met
 	// while this crew were in a turn, and wait on its ending.
 	Settles bool

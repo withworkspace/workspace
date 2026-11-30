@@ -453,8 +453,9 @@ func (w *Workspace) effect(slug string, st mission.StageState, f mission.Effect,
 			return nil, wrap(err)
 		}
 	case mission.EffectWake:
-		// Taken, the step's told as its run's marked (Notify). Not taken,
-		// its kind's told so: something else has to follow.
+		// Taken, its run's marked on the mission's record, where the
+		// step rests. Not taken, its kind's told so: something else has
+		// to follow.
 		if !w.Notify(slug, mission.OrchestratorEvent{Crew: f.Who, Trigger: f.Text}) {
 			return &mission.StepEvent{Kind: mission.StepWoke, Text: f.Text, Checked: f.Checked}, nil
 		}

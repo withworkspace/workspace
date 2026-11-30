@@ -6,40 +6,40 @@ import (
 	"time"
 )
 
-// Work and Verify, as a machine: the steps crew do. Their phases are of
-// two sorts. Those something's in the middle of are entered and left by
-// what happens, and nothing else moves them:
+// Work and Verify, as a machine: the steps crew do. A step of theirs is
+// where the mission's record puts it (crewRests), in every write of that
+// record:
 //
+//	checking  its crew reported done, and its checks haven't been run on
+//	          that yet: ws runs them, or the judge reads them
 //	starting  ws is starting its crew
-//	checking  ws is running its checks, or the judge is reading them
-//	settling  its checks are met, and it passes once its crew's turn ends
-//	passing   ws is passing it
-//	deciding  the orchestrator is looking at it
-//
-// and those it rests in, which are where the mission's record puts it
-// (crewRests), looked at again whenever something around it moves:
-//
 //	working   crew are on it
+//	deciding  the orchestrator's run is under way, with nobody on it
 //	yours     ws asked you something at it (its checks, its time, going on)
 //	queued    crew are queued for you to launch
 //	asked     a question's open beside it, for you
 //	waiting   it waits on something outside, as the orchestrator said
 //	idle      nobody's on it, and nothing's asked: yours to start again
 //
-// What moves it:
+// but for two it's in the middle of, which only what they wait on ends:
 //
-//	reached                     → starting, and ws starts its crew: they're
-//	                              up (working), queued, or it couldn't
-//	                              (yours, asked why)
-//	crew report done            → checking, where there's something to
-//	                              check; else the orchestrator's woken
+//	settling  its checks are met, and it passes once its crew's turn ends
+//	passing   ws is passing it
+//
+// What its kind decides is what follows what happens at it:
+//
+//	reached                     → ws starts its crew; where it couldn't,
+//	                              you're asked, with why
+//	crew report done            → its checks are run, where there's
+//	                              something to check; else the
+//	                              orchestrator's woken
 //	a round of checks           → by what it came to (checked, verified)
 //	its crew's turn ends        → settling: looked at again; else the
 //	                              orchestrator's woken, where it's its
-//	its crew's session ends     → the orchestrator's woken, unless you
-//	                              stopped them
-//	the orchestrator's woken    → deciding, unless crew are on it
-//	the orchestrator's run ends → where it rests
+//	its crew's session ends     → settling: looked at again; else the
+//	                              orchestrator's woken, unless you stopped
+//	                              them
+//	nobody took unmet checks    → yours
 //	checks met, or accepted     → passed
 type crewKind struct{}
 
@@ -66,14 +66,11 @@ const (
 	StartFailed   = "failed"   // it couldn't: Said says why
 )
 
-// How long ws's own parts of a crew's step may take, where nothing else
-// says: starting its crew, and checking it (its commands, then the
-// judge). Past it, the phase is reported as overdue; starting gives way
-// to where the step rests.
-var (
-	crewStartWithin = 15 * time.Minute
-	crewCheckWithin = 30 * time.Minute
-)
+// crewStartWithin is how long starting a step's crew, or passing it, may
+// take: past it, the phase is reported as overdue, and passing gives way
+// to where the step rests. (Checking has its checks' own limits, and the
+// orchestrator's run its own, kept with their marks.)
+var crewStartWithin = 15 * time.Minute
 
 // Checked is a round of a step's checks as it's put to its kind: the
 // round, and what's so around it that says what follows.
@@ -134,13 +131,10 @@ func crewPhase(name, who string, until time.Time) StepPhase {
 }
 
 // crewInFlight reports whether a phase is one something's in the middle
-// of: only what it's waiting for moves it.
+// of that the mission's record doesn't say: only what it's waiting for
+// ends it.
 func crewInFlight(p StepPhase) bool {
-	switch p.Name {
-	case CrewStepStarting, CrewStepChecking, CrewStepSettling, CrewStepPassing, CrewStepDeciding:
-		return true
-	}
-	return false
+	return p.Name == CrewStepSettling || p.Name == CrewStepPassing
 }
 
 // crewOn is the crew on a mission's work now: running, not briefing or
@@ -154,13 +148,31 @@ func crewOn(m *Mission) string {
 	return ""
 }
 
-// crewRests is where a step crew do rests, as the mission's record puts
-// it: crew on it, something asked of you at it, crew queued, a question
-// beside it, a wait outside; or nobody on it at all.
+// crewRests is where a step crew do is, as the mission's record puts it,
+// the most telling of what's so: a done of its crew's not checked yet,
+// ws starting crew, crew on it, the orchestrator's run under way,
+// something asked of you at it, crew queued, a question beside it, a
+// wait outside; or nobody on it at all.
 func crewRests(c StepCtx) StepPhase {
 	m := c.M
+	if st, _, ok := m.UncheckedDone(""); ok && st.N == c.Step.N {
+		who, until := "", time.Time{}
+		if k := m.Checking; k != nil && k.Step == c.Step.N {
+			until = k.Until
+			if k.Judging() {
+				who = firstNonEmpty(k.Judge, "judge")
+			}
+		}
+		return crewPhase(CrewStepChecking, who, until)
+	}
+	if l := m.Launching; l != nil {
+		return crewPhase(CrewStepStarting, "", l.Since.Add(crewStartWithin))
+	}
 	if id := crewOn(m); id != "" {
 		return crewPhase(CrewStepWorking, id, time.Time{})
+	}
+	if r := m.Orchestrating; r != nil && c.Now.Before(r.Until) {
+		return crewPhase(CrewStepDeciding, "", r.Until)
 	}
 	switch _, asked := m.StepTask(c.Step.N); {
 	case asked:
@@ -194,37 +206,18 @@ func (crewKind) Enter(c StepCtx) Next {
 	return Next{Phase: &p, Effects: []Effect{{Kind: EffectStartCrew}}}
 }
 
-// Adopt is the phase of a step reached before phases were kept: what the
-// marks ws kept then say it's in the middle of, else where it rests.
-func (crewKind) Adopt(c StepCtx) StepPhase {
-	m := c.M
-	switch {
-	case m.Checking != nil && m.Checking.Step == c.Step.N:
-		who := ""
-		if m.Checking.Judging() {
-			who = firstNonEmpty(m.Checking.Judge, "judge")
-		}
-		return crewPhase(CrewStepChecking, who, m.Checking.Until)
-	case m.Launching != nil:
-		return crewPhase(CrewStepStarting, "", m.Launching.Since.Add(crewStartWithin))
-	case crewOn(m) != "":
-	case m.Orchestrating != nil && c.Now.Before(m.Orchestrating.Until):
-		return crewPhase(CrewStepDeciding, "", m.Orchestrating.Until)
-	}
-	return crewRests(c)
-}
+// Adopt is the phase of a step that's begun with none kept: where its
+// record puts it.
+func (crewKind) Adopt(c StepCtx) StepPhase { return crewRests(c) }
 
 func (k crewKind) On(c StepCtx, p StepPhase, e StepEvent) Next {
 	n := c.Step.N
 	switch e.Kind {
 	case StepStarted:
-		switch e.Text {
-		case StartLaunched:
-			return Next{Phase: ptr(crewPhase(CrewStepWorking, e.Who, time.Time{}))}
-		case StartQueued:
-			return Next{Phase: ptr(crewPhase(CrewStepQueued, "", time.Time{}))}
-		case StartAsked:
-			return Next{Phase: ptr(crewPhase(CrewStepYours, "", time.Time{}))}
+		if e.Text != StartFailed {
+			// Its crew are up, queued, or you were asked first: where
+			// that leaves it.
+			return to(p, crewRests(c))
 		}
 		// It couldn't be started, and nothing's asked: without this the
 		// mission would be at a step with nobody on it and no word why.
@@ -243,10 +236,13 @@ func (k crewKind) On(c StepCtx, p StepPhase, e StepEvent) Next {
 		}
 		return to(p, crewRests(c))
 	case StepRestarted:
-		// Starting its crew, and passing it, went with the daemon before
-		// this one: it's where that left it. Its checks and the
-		// orchestrator's run are run again, and it waits on them still.
-		if p.Name == CrewStepStarting || p.Name == CrewStepPassing {
+		switch p.Name {
+		case CrewStepSettling:
+			// Its crew's sessions went with the daemon before this one,
+			// and with them the turn it waited on: looked at again.
+			return Next{Effects: []Effect{{Kind: EffectRecheck, Who: p.Yield.Who}}}
+		case CrewStepPassing:
+			// Passing it went with the daemon before this one.
 			return to(p, crewRests(c))
 		}
 	case StepSettled:
@@ -256,8 +252,7 @@ func (k crewKind) On(c StepCtx, p StepPhase, e StepEvent) Next {
 	case StepCrewDone:
 		if e.Unchecked {
 			// Checked before anyone looks at it.
-			return Next{Phase: ptr(crewPhase(CrewStepChecking, "", c.Now.Add(crewCheckWithin))),
-				Effects: []Effect{{Kind: EffectRunChecks, Who: e.Who}}}
+			return Next{Phase: phaseTo(p, crewRests(c)), Effects: []Effect{{Kind: EffectRunChecks, Who: e.Who}}}
 		}
 		if p.Name == CrewStepChecking {
 			return Next{} // a done reported again while it's checked: checked after
@@ -285,40 +280,14 @@ func (k crewKind) On(c StepCtx, p StepPhase, e StepEvent) Next {
 			return Next{Effects: []Effect{{Kind: EffectRecheck, Who: e.Who}}}
 		}
 		if e.Stopped {
-			// Stopped by someone: theirs to say what's next.
-			if crewInFlight(p) {
-				return Next{}
-			}
-			return to(p, crewRests(c))
+			return Next{} // stopped by someone: theirs to say what's next
 		}
 		return Next{Effects: []Effect{{Kind: EffectWake, Text: "ended", Who: e.Who}}}
 	case StepWoke:
-		switch {
-		case e.Taken && p.Name == CrewStepDeciding:
-			// Its run's begun: until when it counts is now known.
-			if p.Yield.Until.Equal(e.Until) {
-				return Next{}
-			}
-			return Next{Phase: ptr(crewPhase(CrewStepDeciding, "", e.Until))}
-		case e.Taken && (crewOn(c.M) != "" || crewInFlight(p)):
-			// The orchestrator's looking, beside crew on the step or ws
-			// mid-something: the step stays theirs.
-			return Next{}
-		case e.Taken:
-			return to(p, crewPhase(CrewStepDeciding, "", e.Until))
-		case e.Text == "checks" && e.Checked != nil:
+		if e.Text == "checks" && e.Checked != nil {
 			// Nobody to decide what follows unmet checks: yours.
 			return k.askChecks(c, *e.Checked, "the orchestrator is not running to send back")
-		case crewInFlight(p) && p.Name != CrewStepDeciding:
-			return Next{}
 		}
-		// Nobody took it: where it rests.
-		return to(p, crewRests(c))
-	case StepOrchestrated:
-		if p.Name != CrewStepDeciding {
-			return Next{}
-		}
-		return to(p, crewRests(c))
 	case StepUpTried:
 		if e.Checked == nil {
 			return Next{}
@@ -329,9 +298,9 @@ func (k crewKind) On(c StepCtx, p StepPhase, e StepEvent) Next {
 			next.Said = e.Said
 			return next
 		}
-		// The orchestrator's to say what follows: it's its from here,
-		// unless it turns out it isn't there to.
-		return Next{Phase: ptr(crewPhase(CrewStepDeciding, "", c.Now.Add(crewStartWithin))),
+		// The orchestrator's to say what follows, unless it turns out it
+		// isn't there to.
+		return Next{Phase: phaseTo(p, crewRests(c)),
 			Effects: []Effect{{Kind: EffectWake, Text: "checks", Who: e.Checked.Round.Crew, Checked: e.Checked}},
 			Said:    fmt.Sprintf("step %d's checks aren't all met (%s): the orchestrator decides what follows, by the process", n, e.Checked.Round.Summary())}
 	case StepToldCrew:
@@ -388,9 +357,8 @@ func (k crewKind) On(c StepCtx, p StepPhase, e StepEvent) Next {
 			// The orchestrator's run is past the time it had: it no
 			// longer counts, as its mark says.
 			return to(p, crewRests(c))
-		case p.Name == CrewStepStarting && !p.Yield.Until.IsZero() && e.Now.After(p.Yield.Until):
-			// Starting its crew never came back (ws went while it was):
-			// where that leaves it, which is yours if nobody came up.
+		case p.Name == CrewStepPassing && !p.Yield.Until.IsZero() && e.Now.After(p.Yield.Until):
+			// Passing it never came back (ws went while it was).
 			return to(p, crewRests(c))
 		}
 	case StepAnswered:
@@ -540,6 +508,15 @@ func (crewKind) askVerify(c StepCtx, f Checked, why string) Next {
 }
 
 func ptr[T any](v T) *T { return &v }
+
+// phaseTo is the phase to keep to take a step from was to p: nil where
+// it's there.
+func phaseTo(was, p StepPhase) *StepPhase {
+	if samePhase(was, p) {
+		return nil
+	}
+	return &p
+}
 
 func pluralOf(n int, word string) string {
 	if n == 1 {

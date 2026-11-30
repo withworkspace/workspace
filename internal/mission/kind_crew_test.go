@@ -34,9 +34,21 @@ func round(results ...string) CheckRound {
 }
 
 func working() StepPhase  { return crewPhase(CrewStepWorking, "c1", time.Time{}) }
-func checking() StepPhase { return crewPhase(CrewStepChecking, "", crewNow.Add(crewCheckWithin)) }
+func checking() StepPhase { return crewPhase(CrewStepChecking, "", time.Time{}) }
 
-// A step crew do begins by starting them, and is where that leaves it.
+// doneUnchecked has c1 report done at step 2, its checks not run on that.
+func doneUnchecked(m *Mission) {
+	at := crewNow.Add(-time.Minute)
+	m.Crew[0].Status, m.Crew[0].StatusAt = CrewDone, &at
+	m.Stages = []StageRecord{{N: 1, Of: 3, Accepted: &at}, {N: 2, Of: 3, Crew: []string{"c1"}, Started: &at}}
+}
+
+func orchestrating(m *Mission) {
+	m.Orchestrating = &OrchestratorRun{Since: crewNow, Until: crewNow.Add(time.Minute)}
+}
+
+// A step crew do begins by starting them, and is where that leaves it;
+// where it couldn't, you're asked.
 func TestCrewKind_Starting(t *testing.T) {
 	c := crewAt(t, nil)
 	next := crewKind{}.Enter(c)
@@ -46,38 +58,23 @@ func TestCrewKind_Starting(t *testing.T) {
 	}
 	starting := *next.Phase
 	for _, tc := range []struct {
-		outcome, who string
-		phase        string
-		yield        YieldKind
-		asks         string
+		outcome string
+		edit    func(m *Mission)
+		phase   string
 	}{
-		{StartLaunched, "c2", CrewStepWorking, YieldAgent, ""},
-		{StartQueued, "", CrewStepQueued, YieldAsk, ""},
-		{StartAsked, "", CrewStepYours, YieldAsk, ""},
-		{StartFailed, "", CrewStepYours, YieldAsk, "Step 2 wasn't started: step 2 names no capsule of the mission, so not started. Put that right, then go on to start it."},
+		{StartLaunched, nil, CrewStepWorking},
+		{StartQueued, func(m *Mission) { ended(m); m.Dispatch = &Dispatch{Text: "Fix it.", Stage: 2} }, CrewStepQueued},
+		{StartAsked, func(m *Mission) { ended(m); m.Tasks = []Task{{N: 1, Kind: TaskYours, Verb: TaskApprove, Step: 2}} }, CrewStepYours},
 	} {
-		next := crewKind{}.On(c, starting, StepEvent{Kind: StepStarted, Text: tc.outcome, Who: tc.who, Said: "step 2 names no capsule of the mission, so not started."})
-		if p := next.Phase; p == nil || p.Name != tc.phase || p.Yield.Kind != tc.yield || p.Yield.Who != tc.who && tc.who != "" {
-			t.Errorf("%s: went to %+v, want %s (%s)", tc.outcome, p, tc.phase, tc.yield)
-		}
-		if tc.asks == "" != (len(next.Effects) == 0) {
-			t.Errorf("%s: effects %+v", tc.outcome, next.Effects)
-		} else if tc.asks != "" && (next.Effects[0].Kind != EffectAsk || next.Effects[0].Verb != TaskApprove || next.Effects[0].Text != tc.asks) {
-			t.Errorf("%s: asks %+v", tc.outcome, next.Effects[0])
+		next := crewKind{}.On(crewAt(t, tc.edit), starting, StepEvent{Kind: StepStarted, Text: tc.outcome})
+		if p := next.Phase; p == nil || p.Name != tc.phase || len(next.Effects) != 0 {
+			t.Errorf("%s: went to %+v, doing %+v; want %s", tc.outcome, p, next.Effects, tc.phase)
 		}
 	}
-	// What moves around it while ws is starting its crew isn't what it
-	// waits on.
-	if next := (crewKind{}).On(c, starting, StepEvent{Kind: StepMoved}); !next.Unhandled() {
-		t.Errorf("moved while starting: %+v", next)
-	}
-	// Starting that never came back gives way to where the step rests.
-	if next := (crewKind{}).On(c, starting, StepEvent{Kind: StepTick, Now: crewNow.Add(time.Minute)}); !next.Unhandled() {
-		t.Errorf("starting, within its time: %+v", next)
-	}
-	gone := crewAt(t, ended)
-	if next := (crewKind{}).On(gone, starting, StepEvent{Kind: StepTick, Now: crewNow.Add(crewStartWithin + time.Second)}); next.Phase == nil || next.Phase.Name != CrewStepIdle {
-		t.Errorf("starting, past its time, nobody up: %+v", next.Phase)
+	failed := crewKind{}.On(crewAt(t, ended), starting, StepEvent{Kind: StepStarted, Text: StartFailed, Said: "step 2 names no capsule of the mission, so not started."})
+	if p := failed.Phase; p == nil || p.Name != CrewStepYours || len(failed.Effects) != 1 || failed.Effects[0].Kind != EffectAsk || failed.Effects[0].Verb != TaskApprove ||
+		failed.Effects[0].Text != "Step 2 wasn't started: step 2 names no capsule of the mission, so not started. Put that right, then go on to start it." {
+		t.Errorf("couldn't be started: %+v, asks %+v", failed.Phase, failed.Effects)
 	}
 }
 
@@ -90,6 +87,18 @@ func TestCrewKind_Rests(t *testing.T) {
 		yield YieldKind
 		who   string
 	}{
+		{"its crew's done not checked yet", doneUnchecked, CrewStepChecking, YieldBusy, "ws"},
+		{"its done being read by the judge", func(m *Mission) {
+			doneUnchecked(m)
+			m.Checking = &Checking{Step: 2, Of: 2, Judge: "the judge", Until: crewNow.Add(time.Minute)}
+		}, CrewStepChecking, YieldAgent, "the judge"},
+		{"ws starting its crew", func(m *Mission) { ended(m); m.Launching = &Launching{Since: crewNow} }, CrewStepStarting, YieldBusy, "ws"},
+		{"the orchestrator's run under way, nobody on it", func(m *Mission) { ended(m); orchestrating(m) }, CrewStepDeciding, YieldAgent, RoleOrchestrator},
+		{"the orchestrator's run under way, beside crew at work", orchestrating, CrewStepWorking, YieldAgent, "c1"},
+		{"its run past the time it had", func(m *Mission) {
+			ended(m)
+			m.Orchestrating = &OrchestratorRun{Since: crewNow.Add(-time.Hour), Until: crewNow.Add(-time.Minute)}
+		}, CrewStepIdle, YieldAsk, ""},
 		{"crew on it", nil, CrewStepWorking, YieldAgent, "c1"},
 		{"crew on it, whatever's asked", func(m *Mission) {
 			m.Tasks = []Task{{N: 1, Kind: TaskYours, Verb: TaskChecks, Step: 2}}
@@ -128,10 +137,9 @@ func TestCrewKind_Rests(t *testing.T) {
 	}
 }
 
-// Crew reporting done, their turn or their session ending, and the
-// orchestrator looking.
-func TestCrewKind_CrewAndOrchestrator(t *testing.T) {
-	deciding := crewPhase(CrewStepDeciding, "", crewNow.Add(time.Minute))
+// Crew reporting done, and their turn or their session ending: what its
+// kind has ws do. Where it is after is the record's to say.
+func TestCrewKind_Crew(t *testing.T) {
 	settling := crewPhase(CrewStepSettling, "c1", time.Time{})
 	cases := []struct {
 		name    string
@@ -142,11 +150,11 @@ func TestCrewKind_CrewAndOrchestrator(t *testing.T) {
 		effects []string
 		wakes   string // the trigger it wakes the orchestrator with
 	}{
-		{name: "done, with checks to run", at: working(), e: StepEvent{Kind: StepCrewDone, Who: "c1", Unchecked: true},
+		{name: "done, with checks to run", edit: doneUnchecked, at: working(), e: StepEvent{Kind: StepCrewDone, Who: "c1", Unchecked: true},
 			phase: CrewStepChecking, effects: []string{EffectRunChecks}},
 		{name: "done, nothing to check: the orchestrator's", at: working(), e: StepEvent{Kind: StepCrewDone, Who: "c1"},
 			effects: []string{EffectWake}, wakes: "done"},
-		{name: "done again while it's checked", at: checking(), e: StepEvent{Kind: StepCrewDone, Who: "c1"}},
+		{name: "done again while it's checked", edit: doneUnchecked, at: checking(), e: StepEvent{Kind: StepCrewDone, Who: "c1"}},
 		{name: "their turn ends: the orchestrator's, where it's its", at: working(), e: StepEvent{Kind: StepTurnEnded, Who: "c1"},
 			effects: []string{EffectWake}, wakes: "quiet"},
 		{name: "their turn ends, the step waiting on it", at: settling, e: StepEvent{Kind: StepTurnEnded, Who: "c1", Settles: true},
@@ -155,22 +163,16 @@ func TestCrewKind_CrewAndOrchestrator(t *testing.T) {
 			effects: []string{EffectWake}, wakes: "ended"},
 		{name: "their session ends, the step waiting on their turn", edit: ended, at: settling, e: StepEvent{Kind: StepCrewEnded, Who: "c1"},
 			effects: []string{EffectRecheck}},
-		{name: "stopped by someone: where it rests", edit: ended, at: working(), e: StepEvent{Kind: StepCrewEnded, Who: "c1", Stopped: true},
-			phase: CrewStepIdle},
-		{name: "stopped while ws checks: it's the check it waits on", edit: ended, at: checking(), e: StepEvent{Kind: StepCrewEnded, Who: "c1", Stopped: true}},
-		{name: "the orchestrator looks, nobody on the step", edit: ended, at: crewPhase(CrewStepIdle, "", time.Time{}),
-			e: StepEvent{Kind: StepWoke, Text: "ended", Taken: true, Until: crewNow.Add(time.Minute)}, phase: CrewStepDeciding},
-		{name: "the orchestrator looks, crew on the step", at: working(),
-			e: StepEvent{Kind: StepWoke, Text: "answer", Taken: true, Until: crewNow.Add(time.Minute)}},
-		{name: "the orchestrator looks, ws mid-check", edit: ended, at: checking(),
-			e: StepEvent{Kind: StepWoke, Text: "answer", Taken: true, Until: crewNow.Add(time.Minute)}},
-		{name: "nobody took it: where it rests", edit: ended, at: working(), e: StepEvent{Kind: StepWoke, Text: "ended"}, phase: CrewStepIdle},
-		{name: "its run's over: where it rests", edit: ended, at: deciding, e: StepEvent{Kind: StepOrchestrated}, phase: CrewStepIdle},
-		{name: "its run's over, having sent it back", at: deciding, e: StepEvent{Kind: StepOrchestrated}, phase: CrewStepWorking},
-		{name: "its run's over, beside crew at work", at: working(), e: StepEvent{Kind: StepOrchestrated}},
-		{name: "its run past the time it had", edit: ended, at: deciding, e: StepEvent{Kind: StepTick, Now: crewNow.Add(2 * time.Minute)}, phase: CrewStepIdle},
-		{name: "its run within its time", edit: ended, at: deciding, e: StepEvent{Kind: StepTick, Now: crewNow}},
-		{name: "what moves around it while the orchestrator's looking", at: deciding, e: StepEvent{Kind: StepMoved}},
+		{name: "stopped while it waits on their turn: looked at again all the same", edit: ended, at: settling, e: StepEvent{Kind: StepCrewEnded, Who: "c1", Stopped: true},
+			effects: []string{EffectRecheck}},
+		{name: "stopped by someone: theirs to say what's next", edit: ended, at: working(), e: StepEvent{Kind: StepCrewEnded, Who: "c1", Stopped: true}},
+		{name: "nobody took what its crew did: nothing follows by itself", edit: ended, at: crewPhase(CrewStepIdle, "", time.Time{}),
+			e: StepEvent{Kind: StepWoke, Text: "ended"}},
+		{name: "its run past the time it had", edit: ended, at: crewPhase(CrewStepDeciding, "", crewNow.Add(-time.Second)), e: StepEvent{Kind: StepTick, Now: crewNow}, phase: CrewStepIdle},
+		{name: "its run within its time", edit: func(m *Mission) { ended(m); orchestrating(m) }, at: crewPhase(CrewStepDeciding, "", crewNow.Add(time.Minute)), e: StepEvent{Kind: StepTick, Now: crewNow}},
+		{name: "what moves around it while it waits on its crew's turn", edit: ended, at: settling, e: StepEvent{Kind: StepMoved}},
+		{name: "what moves around it while ws passes it", edit: ended, at: crewPhase(CrewStepPassing, "", crewNow.Add(time.Minute)), e: StepEvent{Kind: StepMoved}},
+		{name: "passing that never came back", edit: ended, at: crewPhase(CrewStepPassing, "", crewNow.Add(-time.Second)), e: StepEvent{Kind: StepTick, Now: crewNow}, phase: CrewStepIdle},
 	}
 	for _, tc := range cases {
 		next := crewKind{}.On(crewAt(t, tc.edit), tc.at, tc.e)
@@ -189,11 +191,6 @@ func TestCrewKind_CrewAndOrchestrator(t *testing.T) {
 		if next.Exit != nil {
 			t.Errorf("%s: passed (%+v)", tc.name, next.Exit)
 		}
-	}
-	// The orchestrator's run begun, until when it counts is kept.
-	late := crewNow.Add(10 * time.Minute)
-	if next := (crewKind{}).On(crewAt(t, ended), deciding, StepEvent{Kind: StepWoke, Taken: true, Until: late}); next.Phase == nil || !next.Phase.Yield.Until.Equal(late) {
-		t.Errorf("its run begun: %+v", next.Phase)
 	}
 }
 
@@ -284,12 +281,11 @@ func TestCrewKind_AfterChecked(t *testing.T) {
 		t.Errorf("stepped up: %+v", up)
 	}
 	not := crewKind{}.On(c, checking(), StepEvent{Kind: StepUpTried, Checked: f})
-	if not.Phase == nil || not.Phase.Name != CrewStepDeciding || !slices.Equal(effectKinds(not.Effects), []string{EffectWake}) || not.Effects[0].Text != "checks" ||
+	if not.Phase == nil || not.Phase.Name != CrewStepWorking || !slices.Equal(effectKinds(not.Effects), []string{EffectWake}) || not.Effects[0].Text != "checks" ||
 		not.Said != "step 2's checks aren't all met (1 of 2 met; unmet: the cause is named): the orchestrator decides what follows, by the process" {
 		t.Errorf("no step up: %+v", not)
 	}
-	deciding := *not.Phase
-	off := crewKind{}.On(c, deciding, StepEvent{Kind: StepWoke, Text: "checks", Checked: f})
+	off := crewKind{}.On(c, working(), StepEvent{Kind: StepWoke, Text: "checks", Checked: f})
 	if off.Phase == nil || off.Phase.Name != CrewStepYours || !slices.Equal(effectKinds(off.Effects), []string{EffectAsk}) ||
 		!strings.Contains(off.Effects[0].Text, "The orchestrator is not running to send back.") {
 		t.Errorf("the orchestrator not there: %+v", off)
@@ -431,8 +427,8 @@ func TestCrewKind_PassedAndAnswered(t *testing.T) {
 	}
 }
 
-// A step reached before phases were kept is in what the marks ws kept
-// then say it's in the middle of, else where it rests.
+// A step that's begun with no phase kept is adopted where its record puts
+// it.
 func TestCrewKind_Adopt(t *testing.T) {
 	for _, tc := range []struct {
 		name  string
@@ -440,21 +436,11 @@ func TestCrewKind_Adopt(t *testing.T) {
 		phase string
 	}{
 		{"crew on it", nil, CrewStepWorking},
-		{"ws checking it", func(m *Mission) { m.Checking = &Checking{Step: 2, N: 1, Of: 2, Until: crewNow.Add(time.Minute)} }, CrewStepChecking},
-		{"ws starting its crew", func(m *Mission) { ended(m); m.Launching = &Launching{Since: crewNow} }, CrewStepStarting},
-		{"the orchestrator looking, nobody on it", func(m *Mission) {
-			ended(m)
-			m.Orchestrating = &OrchestratorRun{Since: crewNow, Until: crewNow.Add(time.Minute)}
-		}, CrewStepDeciding},
-		{"the orchestrator looking beside crew at work", func(m *Mission) {
-			m.Orchestrating = &OrchestratorRun{Since: crewNow, Until: crewNow.Add(time.Minute)}
-		}, CrewStepWorking},
-		{"its run past its time", func(m *Mission) {
-			ended(m)
-			m.Orchestrating = &OrchestratorRun{Since: crewNow.Add(-time.Hour), Until: crewNow.Add(-time.Minute)}
-		}, CrewStepIdle},
+		{"its crew's done not checked yet", doneUnchecked, CrewStepChecking},
+		{"nobody on it", ended, CrewStepIdle},
 	} {
-		if p := (crewKind{}).Adopt(crewAt(t, tc.edit)); p.Name != tc.phase {
+		c := crewAt(t, tc.edit)
+		if p := (crewKind{}).Adopt(c); p.Name != tc.phase || !samePhase(p, crewRests(c)) {
 			t.Errorf("%s: adopted as %+v, want %s", tc.name, p, tc.phase)
 		}
 	}
@@ -482,7 +468,7 @@ func TestHeldKind(t *testing.T) {
 		t.Errorf("moved, where it was: went to %+v", next.Phase)
 	}
 	m.Orchestrating = &OrchestratorRun{Since: crewNow, Until: crewNow.Add(time.Minute)}
-	if next := (heldKind{}).On(c, yours, StepEvent{Kind: StepWoke, Taken: true}); next.Phase == nil || next.Phase.Name != HeldDeciding || !next.Phase.Yield.Until.Equal(crewNow.Add(time.Minute)) {
+	if next := (heldKind{}).On(c, yours, StepEvent{Kind: StepMoved}); next.Phase == nil || next.Phase.Name != HeldDeciding || !next.Phase.Yield.Until.Equal(crewNow.Add(time.Minute)) {
 		t.Errorf("the orchestrator looks: went to %+v", next.Phase)
 	}
 	// Nothing passes it while it's held: it's started, or skipped.
@@ -501,18 +487,17 @@ func TestHeldKind(t *testing.T) {
 func TestKinds_Restarted(t *testing.T) {
 	restarted := StepEvent{Kind: StepRestarted}
 	gone := crewAt(t, ended)
-	starting := crewPhase(CrewStepStarting, "", crewNow.Add(time.Minute))
-	if next := (crewKind{}).On(gone, starting, restarted); next.Phase == nil || next.Phase.Name != CrewStepIdle {
-		t.Errorf("starting its crew: %+v", next.Phase)
+	if next := (crewKind{}).On(gone, crewPhase(CrewStepPassing, "", crewNow.Add(time.Minute)), restarted); next.Phase == nil || next.Phase.Name != CrewStepIdle {
+		t.Errorf("passing it: %+v", next.Phase)
 	}
-	if next := (crewKind{}).On(crewAt(t, nil), starting, restarted); next.Phase == nil || next.Phase.Name != CrewStepWorking {
-		t.Errorf("starting its crew, who came up: %+v", next.Phase)
+	if next := (crewKind{}).On(gone, crewPhase(CrewStepSettling, "c1", time.Time{}), restarted); !slices.Equal(effectKinds(next.Effects), []string{EffectRecheck}) {
+		t.Errorf("waiting on its crew's turn: %+v", next)
 	}
-	if next := (crewKind{}).On(gone, checking(), restarted); !next.Unhandled() {
-		t.Errorf("checking, which is run again: %+v", next)
-	}
-	if next := (crewKind{}).On(gone, crewPhase(CrewStepDeciding, "", crewNow.Add(time.Minute)), restarted); !next.Unhandled() {
-		t.Errorf("deciding, which is run again: %+v", next)
+	// What the record says of it, the record's writes keep: nothing to do.
+	for _, p := range []StepPhase{checking(), working(), crewPhase(CrewStepDeciding, "", crewNow.Add(time.Minute))} {
+		if next := (crewKind{}).On(gone, p, restarted); !next.Unhandled() {
+			t.Errorf("%s, as the daemon starts: %+v", p.Name, next)
+		}
 	}
 
 	m, st := waitAt(t, waitOnYouCheck)

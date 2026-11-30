@@ -39,7 +39,7 @@ func (heldKind) Adopt(c StepCtx) StepPhase { return heldRests(c) }
 
 func (heldKind) On(c StepCtx, p StepPhase, e StepEvent) Next {
 	switch e.Kind {
-	case StepMoved, StepOrchestrated, StepWoke, StepTick, StepRestarted:
+	case StepMoved, StepTick, StepRestarted:
 		// Whose call it is, as the orchestrator's run begins and ends.
 		return to(p, heldRests(c))
 	}
