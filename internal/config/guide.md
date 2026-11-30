@@ -207,6 +207,8 @@ A repo only in ws.local.toml is the user's own and isn't in a teammate's workspa
 - `run.task.<name>.timeout`: how long it may take (`10m`). Unset, an hour.
 - `run.task.<name>.inputs`: the files it reads, which makes it cached: the same files, command and env reuse its last pass.
 - `run.task.<name>.outputs`: the files it writes that a reuse puts back.
+- `run.task.<name>.byproducts`: the files it writes that don't matter (`**/__pycache__`, `.pytest_cache`): not read as inputs, not kept or put back, and not said to be outside its outputs. A pattern names everything in the folders it matches.
+- `run.byproducts`: byproducts of every task in the file, before each's own; in ws.toml, of every repo's tasks too. Python, Node or editor caches written once for the workspace.
 - `run.task.<name>.env`: the variables it reads, which count as inputs.
 - `run.task.<name>.after`: tasks of the same worktree run, or reused, before it.
 - `run.task.<name>.args`: what a run given args after `--` is (`ws run test -- -run X`): `fresh` (unset) always runs it and keeps no pass; `cached` keys it with its args and keeps it, for a task with inputs.

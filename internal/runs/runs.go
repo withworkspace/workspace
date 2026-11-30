@@ -224,6 +224,9 @@ type Record struct {
 	// Outputs name (its recipe's outputs and reports).
 	Key     string   `json:"key,omitempty"`
 	Outputs []string `json:"outputs,omitempty"`
+	// Byproducts are what its recipe says it writes that doesn't matter:
+	// not kept, put back or said to be outside its outputs.
+	Byproducts []string `json:"byproducts,omitempty"`
 	// Reused is the pass it is, for a run that wasn't run, as its inputs
 	// were that pass's: it came from the cache.
 	Reused *Reused `json:"reused,omitempty"`
@@ -233,12 +236,14 @@ type Record struct {
 }
 
 // After is a task a task is run after: its recipe, its key where it's
-// cached, and the files its outputs name, which the task's own key and
-// what it's said to have changed leave out (they're the after's).
+// cached, and the files its outputs and byproducts name, which the task's
+// own key and what it's said to have changed leave out (they're the
+// after's).
 type After struct {
-	Recipe  string   `json:"recipe"`
-	Key     string   `json:"key,omitempty"`
-	Outputs []string `json:"outputs,omitempty"`
+	Recipe     string   `json:"recipe"`
+	Key        string   `json:"key,omitempty"`
+	Outputs    []string `json:"outputs,omitempty"`
+	Byproducts []string `json:"byproducts,omitempty"`
 }
 
 // Report is a file, or the files a pattern matches, that a task's command

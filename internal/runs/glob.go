@@ -98,6 +98,22 @@ func MatchesAny(ps []string, name string) bool {
 	return false
 }
 
+// Within is whether the file at name is one of ps names, or in a folder
+// one names: byproducts are matched so, so **/__pycache__ is everything
+// in each.
+func Within(ps []string, name string) bool {
+	if len(ps) == 0 {
+		return false
+	}
+	parts := strings.Split(name, "/")
+	for i := len(parts); i > 0; i-- {
+		if MatchesAny(ps, strings.Join(parts[:i], "/")) {
+			return true
+		}
+	}
+	return false
+}
+
 // base is the folder a pattern's files are all below: its leading names
 // before the first that's a pattern, or the path itself.
 func base(p string) string {

@@ -1863,3 +1863,35 @@ args = "kept"
 		t.Errorf("unread:\n%s\nwant:\n%s", strings.Join(cfg.Unknown, "\n"), strings.Join(want, "\n"))
 	}
 }
+
+func TestByproductsAreEveryTasksAndThenItsOwn(t *testing.T) {
+	path := filepath.Join(t.TempDir(), RepoFileName)
+	_ = os.WriteFile(path, []byte(`
+[run]
+byproducts = ["**/__pycache__", ".DS_Store"]
+
+[run.task.test]
+command = "pytest"
+inputs = ["src"]
+outputs = ["coverage"]
+byproducts = [".pytest_cache", "**/__pycache__", "coverage"]
+
+[run.service.web]
+command = "serve"
+`), 0o644)
+	cfg, err := ParseRepoConfig(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	all := cfg.Run.Recipes()
+	if got, want := all["test"].Byproducts, []string{"**/__pycache__", ".DS_Store", ".pytest_cache", "coverage"}; !slices.Equal(got, want) {
+		t.Errorf("test's byproducts = %v, want %v", got, want)
+	}
+	if got := all["web"].Byproducts; got != nil {
+		t.Errorf("a service has byproducts %v", got)
+	}
+	want := []string{`ws.repo.toml: run.task.test names "coverage" in both outputs and byproducts (read as a byproduct: it isn't kept)`}
+	if !slices.Equal(cfg.Unknown, want) {
+		t.Errorf("unread:\n%s\nwant:\n%s", strings.Join(cfg.Unknown, "\n"), strings.Join(want, "\n"))
+	}
+}

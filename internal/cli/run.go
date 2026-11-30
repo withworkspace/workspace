@@ -1068,6 +1068,9 @@ task, while it's kept.`,
 			fmt.Fprintf(out, "command  %s\nlog      %s\n", r.Command, r.LogPath())
 			if r.Key != "" {
 				fmt.Fprintf(out, "outputs  %s\n", strings.Join(r.Outputs, " "))
+				if len(r.Byproducts) > 0 {
+					fmt.Fprintf(out, "byproducts %s\n", strings.Join(r.Byproducts, " "))
+				}
 			}
 			if len(r.AfterRan) > 0 {
 				fmt.Fprintf(out, "after    %s\n", strings.Join(r.AfterRan, " "))

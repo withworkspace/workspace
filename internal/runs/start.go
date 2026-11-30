@@ -72,9 +72,10 @@ type Start struct {
 	// Key and Outputs are a cached task's (Record's), and Keep the command
 	// its wrapper runs, with the run's folder after it, to keep a pass in
 	// the cache (KeepPass): with none, nothing is kept.
-	Key     string
-	Outputs []string
-	Keep    []string
+	Key        string
+	Outputs    []string
+	Byproducts []string
+	Keep       []string
 	// After are the tasks a task's wrapper runs first (Record.After), with
 	// AfterCmd, given the run's folder (ws run cache after): with no
 	// command, they aren't run.
@@ -293,7 +294,7 @@ func (s Store) start(o Start, now time.Time, single bool) (Run, bool, error) {
 	}
 	if task {
 		rec.Type, rec.N, rec.Reports = Task, n, o.Reports
-		rec.Key, rec.Outputs, rec.After = o.Key, o.Outputs, o.After
+		rec.Key, rec.Outputs, rec.Byproducts, rec.After = o.Key, o.Outputs, o.Byproducts, o.After
 	}
 	if !o.Hold.IsZero() {
 		rec.Hold = o.Hold.UTC().Truncate(time.Second)
