@@ -157,7 +157,9 @@ type Settings interface {
 func SettingsOf(in ops.SettingsInfo) SettingsInfo {
 	out := SettingsInfo{File: in.File, Team: in.Team, Unknown: in.Unknown}
 	for _, g := range in.Groups {
-		group := SettingsGroup{ID: g.ID, Title: g.Title, About: g.About}
+		// Settings is a list, empty when the group has none yet (Prices,
+		// before anything's been spent or priced): the page maps it.
+		group := SettingsGroup{ID: g.ID, Title: g.Title, About: g.About, Settings: []Setting{}}
 		if g.Runs != nil {
 			run := RoleRun(*g.Runs)
 			group.Runs = &run
