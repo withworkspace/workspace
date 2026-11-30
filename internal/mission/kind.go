@@ -47,6 +47,10 @@ const (
 	// StepTick: time passed. Now is the time, and Landed whether all the
 	// mission's work has merged or landed.
 	StepTick = "tick"
+	// StepAnswered: you answered the step's task (Task) with Text.
+	StepAnswered = "answered"
+	// StepLanded: the step's capsule (Text, repo/name) landed.
+	StepLanded = "landed"
 )
 
 // StepEvent is something that happened at a step.
@@ -59,6 +63,8 @@ type StepEvent struct {
 	Epoch  int
 	Now    time.Time
 	Landed bool
+	// Task is the task of yours it answers.
+	Task *Task
 }
 
 // What ws does for a step, as its kind asks.
@@ -72,10 +78,17 @@ const (
 	EffectLook = "look"
 	// EffectNote: keep Text, what By said as it passed, as a decision.
 	EffectNote = "note"
-	// EffectAnswered: the step's task is answered with Text, by By.
+	// EffectAnswered: the step's task (Task, or with 0, the one open at
+	// it) is answered with Text, by By. Keep leaves it open: the step
+	// stays yours.
 	EffectAnswered = "answered"
 	// EffectActed: you acted on the mission.
 	EffectActed = "acted"
+	// EffectDecide: keep Text as a decision of By's, the answer to what
+	// Asked asked.
+	EffectDecide = "decide"
+	// EffectWake: have the orchestrator look, for Text (its trigger).
+	EffectWake = "wake"
 )
 
 // Effect is one thing for ws to do.
@@ -85,6 +98,9 @@ type Effect struct {
 	Text    string
 	Options []string
 	By      string
+	Task    int
+	Keep    bool
+	Asked   *Asked
 }
 
 // StepExit is a step leaving its kind's machine: passed, by whom and
@@ -96,6 +112,10 @@ type StepExit struct {
 	Settled string
 	// After is what ws does once it has passed: not if it couldn't be.
 	After []Effect
+	// Plain: it's passed by what happened (its capsule landed), not by
+	// someone's call to pass it, which what's open on the mission (a
+	// review asking for changes) could refuse.
+	Plain bool
 }
 
 // Next is what follows an event: the phase the step's now in (nil where
@@ -117,6 +137,12 @@ type StepCtx struct {
 	// reached ("Step 1 is done. "), and Left what the crew who last
 	// handed off said is left to do.
 	Done, Left string
+	// Look is what a Review step looks at and how it's passed, in words,
+	// and Capsule the capsule a step's work is in (repo/name), where the
+	// mission has one there.
+	Look, Capsule string
+	// OrchestratorOn is whether the orchestrator's there to be woken.
+	OrchestratorOn bool
 }
 
 // StepKind is a kind of step, as a machine.
@@ -138,6 +164,8 @@ func KindOf(st *Step) (StepKind, bool) {
 	switch st.Type {
 	case StepWait:
 		return waitKind{}, true
+	case StepReview, StepDecide, StepLand:
+		return yoursKind{}, true
 	}
 	return nil, false
 }

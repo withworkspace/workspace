@@ -39,11 +39,11 @@ func (a Accepted) String() string {
 // kept as a decision too: the crew after are told those.
 func (w *Workspace) AcceptStage(slug string, by Actor, why string) (Accepted, error) {
 	why = strings.TrimSpace(why)
-	if _, wait, atWait := w.waitAt(slug); atWait && (by.Kind == You || by.Kind == Orchestrator) {
-		// Its kind's to say (mission's waitKind): passed, what you said of
-		// it is kept, and what the orchestrator asked at it (has it
-		// happened, what to do meanwhile) is settled.
-		adv, err := w.advance(slug, wait.N, mission.StepEvent{Kind: mission.StepAccepted, Text: why}, by)
+	if _, st, _, _, _, ok := w.machineStep(slug); ok && (by.Kind == You || by.Kind == Orchestrator) {
+		// A step whose kind is a machine: accepting it is its kind's to
+		// act on (a Wait keeps what you said of it, and settles what the
+		// orchestrator asked at it meanwhile).
+		adv, err := w.advance(slug, st.N, mission.StepEvent{Kind: mission.StepAccepted, Text: why}, by)
 		if !errors.Is(err, errStepMoved) {
 			return adv.Accepted, err
 		}
@@ -262,7 +262,7 @@ func (w *Workspace) reachStep(m *mission.Mission, acc, next mission.StageState) 
 	}
 	switch next.Step.Type {
 	case mission.StepReview, mission.StepDecide, mission.StepLand:
-		return w.askAtStep(m, done, next)
+		return w.enterStep(m, done, next)
 	case mission.StepPlan:
 		said, err := w.plannerAtStep(m, done, next)
 		if err == nil {
@@ -550,6 +550,17 @@ func (w *Workspace) AnswerTask(slug string, n int, by Actor, text string) (Answe
 	if t.Step > 0 && (t.Verb == mission.TaskChecks || t.Verb == mission.TaskTime) {
 		if out, ok, err := w.answerAtWork(m, t, by, text); ok || err != nil {
 			return out, err
+		}
+	}
+	if t.Step > 0 && (t.Verb == mission.TaskReview || t.Verb == mission.TaskAnswer || t.Verb == mission.TaskLand) {
+		// A step that's yours, asked as the mission reached it: what your
+		// answer comes to is its kind's to say (mission's yoursKind).
+		if _, st, _, _, _, ok := w.machineStep(m.Slug); ok && st.N == t.Step && st.Step.Who == mission.WhoYou && st.Step.Type != mission.StepWait {
+			adv, err := w.advance(m.Slug, st.N, mission.StepEvent{Kind: mission.StepAnswered, Text: text, Task: &t}, by)
+			if err != nil {
+				return Answered{}, err
+			}
+			return Answered{Slug: m.Slug, Next: adv.Said}, nil
 		}
 	}
 	goOn, notYet := strings.EqualFold(text, mission.CheckInGoOn), strings.EqualFold(text, mission.CheckInNotYet)

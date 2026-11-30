@@ -56,7 +56,31 @@ func (w *Workspace) machineStep(slug string) (m *mission.Mission, st mission.Sta
 	if kept := st.Phase(); kept != nil {
 		return m, st, kind, *kept, kept.Epoch, true
 	}
-	return m, st, kind, kind.Adopt(mission.StepCtx{M: m, Step: st, Now: w.now()}), 0, true
+	return m, st, kind, kind.Adopt(w.stepCtx(m, st)), 0, true
+}
+
+// stepCtx is what a kind reads of step st as an event reaches it.
+func (w *Workspace) stepCtx(m *mission.Mission, st mission.StageState) mission.StepCtx {
+	return mission.StepCtx{M: m, Step: st, Now: w.now(), OrchestratorOn: w.Config().OrchestratorEnabled()}
+}
+
+// enterCtx is what a kind reads of step st as the mission reaches it: what
+// stepCtx has, and what only its first words need (what the crew before
+// left, what a review looks at, where a capsule to land is).
+func (w *Workspace) enterCtx(m *mission.Mission, done string, st mission.StageState) mission.StepCtx {
+	c := w.stepCtx(m, st)
+	c.Done = done
+	switch st.Step.Type {
+	case mission.StepWait:
+		if st.Step.WaitOnYou() {
+			c.Left = w.leftBefore(m)
+		}
+	case mission.StepReview:
+		c.Look = w.reviewHere(m, st.N) + " " + w.reviewWhat(m, st.N)
+	case mission.StepLand:
+		c.Capsule, _ = w.stepCapsule(m, st)
+	}
+	return c
 }
 
 // enterStep is the mission reaching step st, whose kind is a machine: the
@@ -71,7 +95,7 @@ func (w *Workspace) enterStep(m *mission.Mission, done string, st mission.StageS
 	if p := st.Phase(); p != nil {
 		kept = p.Epoch // reached again (you going on at it): it begins again
 	}
-	next := kind.Enter(mission.StepCtx{M: m, Step: st, Now: w.now(), Done: done, Left: w.leftBefore(m)})
+	next := kind.Enter(w.enterCtx(m, done, st))
 	var out Advanced
 	if _, err := w.follow(m.Slug, st, kept, next, AsWS, &out); err != nil {
 		return err.Error()
@@ -101,7 +125,7 @@ func (w *Workspace) advance(slug string, n int, e mission.StepEvent, by Actor) (
 		if e.Now.IsZero() {
 			e.Now = w.now()
 		}
-		next := kind.On(mission.StepCtx{M: m, Step: st, Now: w.now()}, p, e)
+		next := kind.On(w.stepCtx(m, st), p, e)
 		follows, err := w.follow(slug, st, kept, next, by, &out)
 		if err != nil || follows == nil {
 			return out, err
@@ -145,9 +169,14 @@ func (w *Workspace) follow(slug string, st mission.StageState, kept int, next mi
 		return nil, wrap(err)
 	}
 	began := w.stepBegan(m, st.N)
-	if x.By == AsWS.By() {
-		if said := w.passStep(slug, st.N, x.By, x.Why, st.Step.Type); said != "" {
+	settle := func() {
+		if x.Settled != "" {
 			w.settleAsked(m, st.N, began, x.Settled)
+		}
+	}
+	if x.Plain || x.By == AsWS.By() {
+		if said := w.passStep(slug, st.N, x.By, x.Why, st.Step.Type); said != "" {
+			settle()
 			out.Said, out.Passed = said, true
 		}
 		return nil, nil
@@ -161,7 +190,7 @@ func (w *Workspace) follow(slug string, st mission.StageState, kept int, next mi
 			return nil, err
 		}
 	}
-	w.settleAsked(m, st.N, began, x.Settled)
+	settle()
 	out.Accepted, out.Said, out.Passed = acc, acc.Next, true
 	return nil, nil
 }
@@ -195,13 +224,25 @@ func (w *Workspace) effect(slug string, st mission.StageState, f mission.Effect,
 		if err != nil {
 			return nil, wrap(err)
 		}
-		if t, open := m.StepTask(st.N); open {
-			if _, _, err := w.Missions.AnswerTask(slug, t.N, f.Text, f.By, false); err != nil {
+		n := f.Task
+		if t, open := m.StepTask(st.N); n == 0 && open {
+			n = t.N
+		}
+		if n > 0 {
+			if _, _, err := w.Missions.AnswerTask(slug, n, f.Text, f.By, f.Keep); err != nil {
 				return nil, wrap(err)
 			}
 		}
 	case mission.EffectActed:
 		w.youActed(slug, actorBy(f.By))
+	case mission.EffectDecide:
+		// Kept first, so the answer is the log's latest, with what it
+		// answers.
+		if _, err := w.Missions.Decide(slug, mission.Decision{What: f.Text, By: f.By, Asked: f.Asked}); err != nil {
+			return nil, wrap(err)
+		}
+	case mission.EffectWake:
+		w.Notify(slug, mission.OrchestratorEvent{Trigger: f.Text})
 	}
 	return nil, nil
 }

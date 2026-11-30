@@ -49,44 +49,6 @@ func (w *Workspace) startStep(m *mission.Mission, st mission.StageState) string 
 	return w.startStage(m, st)
 }
 
-// askAtStep asks you at a step that's yours, by its kind: a review to go
-// on from, a decision to answer, a capsule to land. It says what it did.
-func (w *Workspace) askAtStep(m *mission.Mission, done string, st mission.StageState) string {
-	what := sentence(st.Plain())
-	var text string
-	options := []string{mission.CheckInGoOn, mission.CheckInNotYet}
-	verb := mission.TaskReview
-	switch st.Step.Type {
-	case mission.StepDecide:
-		verb = mission.TaskAnswer
-		text = fmt.Sprintf("%sStep %d is yours to decide: %s", done, st.N, what)
-		if st.Step.From != "" {
-			text += fmt.Sprintf(" Options: %s.", strings.TrimSuffix(st.Step.From, "."))
-		}
-		text += " Your answer passes the step."
-		options = []string{mission.CheckInNotYet}
-	case mission.StepLand:
-		verb = mission.TaskLand
-		capsule, ok := w.stepCapsule(m, st)
-		if !ok {
-			capsule = "the mission's capsule"
-		}
-		text = fmt.Sprintf("%sStep %d is yours: land %s (Land on the capsule, or ws land). Passes once landed; go on if landed some other way.", done, st.N, capsule)
-	default:
-		text = fmt.Sprintf("%sStep %d is yours to review: %s%s %s", done, st.N, what, w.reviewHere(m, st.N), w.reviewWhat(m, st.N))
-	}
-	if _, err := w.Missions.AskAtStep(m.Slug, verb, text, st.N, options...); err != nil {
-		return "could not ask the user: " + err.Error()
-	}
-	switch st.Step.Type {
-	case mission.StepDecide:
-		return fmt.Sprintf("step %d waits for the user's decision", st.N)
-	case mission.StepLand:
-		return fmt.Sprintf("step %d waits for the user to land", st.N)
-	}
-	return fmt.Sprintf("step %d waits for the user's review", st.N)
-}
-
 // reviewWhat says what Review step n looks at, and how it's passed: your
 // review approving what the plan put under review, or going on. Crew's
 // other documents are named after, to read. A bundle you've approved
@@ -433,7 +395,7 @@ func (w *Workspace) passOnLand(slug, repo, name string) {
 			return
 		}
 	}
-	w.passStep(slug, cur.N, "you", repo+"/"+name+" landed", mission.StepLand)
+	w.advance(slug, cur.N, mission.StepEvent{Kind: mission.StepLanded, Text: repo + "/" + name}, AsYou) //nolint:errcheck // passed meanwhile: nothing to pass
 }
 
 // passStep passes step n of the plan, when the mission's at it and it's

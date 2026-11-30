@@ -168,3 +168,42 @@ func TestAdvance_AdoptsAStepReachedBeforePhasesWereKept(t *testing.T) {
 		t.Errorf("marking it done: %+v, %v", a, err)
 	}
 }
+
+// Steps that are yours keep their phase too: asked, in the way their kind
+// waits on you, and what you answer passes them through their kind.
+func TestAdvance_StepsOfYours(t *testing.T) {
+	plan := "## Z\n- Fixed.\n## Stops early\n- None.\n## Steps\n1. Work: find it.\n   - in: `frontend/one`\n2. Review: the findings.\n3. Decide: is it the cause?\n4. Work: fix it.\n   - in: `frontend/one`\n"
+	w, _, _ := reposFixture(t, plan)
+	c, _ := w.Missions.StartCrew("cache", "shell", "")
+	w.Missions.SetCrewProcess("cache", c.ID, 1, "frontend/one")
+	w.Missions.JoinStage("cache", c.ID, 1)
+	w.Missions.SetCrewStatus("cache", c.ID, mission.CrewDone, "found")
+	if _, err := w.AcceptStage("cache", AsOrchestrator, "found"); err != nil {
+		t.Fatal(err)
+	}
+	if p := phaseOf(t, w, 2); p.Name != mission.YoursAsked || p.Yield.Kind != mission.YieldLook || p.Epoch != 1 {
+		t.Fatalf("at the review = %+v", p)
+	}
+	if a, err := w.AnswerTask("cache", 0, AsYou, "Not yet"); err != nil || a.Next != "step 2 stays yours" || stepOf(t, w, 2).Accepted() {
+		t.Fatalf("not yet: %+v, %v", a, err)
+	}
+	if a, err := w.AnswerTask("cache", 0, AsYou, "Go on"); err != nil || a.Next != "step 3 waits for the user's decision" {
+		t.Fatalf("going on: %+v, %v", a, err)
+	}
+	if st := stepOf(t, w, 2); !st.Accepted() || st.Record.Why != "the user went on" {
+		t.Errorf("step 2 = %+v", st.Record)
+	}
+	if p := phaseOf(t, w, 3); p.Name != mission.YoursAsked || p.Yield.Kind != mission.YieldAsk {
+		t.Fatalf("at the decision = %+v", p)
+	}
+	if _, err := w.AnswerTask("cache", 0, AsYou, "Yes, the cache"); err != nil {
+		t.Fatal(err)
+	}
+	if st := stepOf(t, w, 3); !st.Accepted() || st.Record.AcceptedBy != "you" || st.Record.Why != "decided: Yes, the cache" {
+		t.Errorf("step 3 = %+v", st.Record)
+	}
+	ds, _ := w.Missions.Decisions("cache")
+	if len(ds) == 0 || ds[len(ds)-1].What != "Yes, the cache" {
+		t.Errorf("the decision wasn't kept: %+v", ds)
+	}
+}

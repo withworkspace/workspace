@@ -213,6 +213,11 @@ func TestKindOf(t *testing.T) {
 	if _, ok := KindOf(st.Step); !ok {
 		t.Error("a Wait isn't a machine")
 	}
+	for _, typ := range []string{StepReview, StepDecide, StepLand} {
+		if k, ok := KindOf(&Step{Type: typ}); !ok || k != (yoursKind{}) {
+			t.Errorf("a %s step isn't a step of yours, as a machine", typ)
+		}
+	}
 	if _, ok := KindOf(&Step{Type: StepWork}); ok {
 		t.Error("a Work step is a machine already")
 	}
