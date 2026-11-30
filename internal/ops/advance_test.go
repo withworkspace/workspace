@@ -4,6 +4,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -168,6 +169,42 @@ func TestAdvance_AdoptsAStepReachedBeforePhasesWereKept(t *testing.T) {
 	forget(t, w)
 	if a, err := w.AnswerTask("cache", mustLoad(t, w, "cache").Asking().N, AsYou, "Done: tagged v2"); err != nil || a.Next != "started step 3: c1 in frontend/two" {
 		t.Errorf("marking it done: %+v, %v", a, err)
+	}
+
+	// A Review reached by a build that kept no record of a step of yours,
+	// only its task: a daemon starting adopts it as asked of you, and
+	// your answer passes it, with or without that.
+	for _, restarted := range []bool{true, false} {
+		plan := "## Z\n- Fixed.\n## Stops early\n- None.\n## Steps\n1. Work: find it.\n   - in: `frontend/one`\n2. Review: the findings.\n3. Decide: is it the cause?\n"
+		w, _, _ := reposFixture(t, plan)
+		c, _ := w.Missions.StartCrew("cache", "shell", "")
+		w.Missions.SetCrewProcess("cache", c.ID, 1, "frontend/one")
+		w.Missions.JoinStage("cache", c.ID, 1)
+		w.Missions.SetCrewStatus("cache", c.ID, mission.CrewDone, "found")
+		if _, err := w.AcceptStage("cache", AsOrchestrator, "found"); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := w.Missions.Update("cache", func(m *mission.Mission) error {
+			m.Stages = slices.DeleteFunc(m.Stages, func(r mission.StageRecord) bool { return r.N == 2 })
+			return nil
+		}); err != nil {
+			t.Fatal(err)
+		}
+		if st := stepOf(t, w, 2); st.Record != nil || !st.Current {
+			t.Fatalf("couldn't make a step with no record: %+v", st)
+		}
+		if restarted {
+			w.Restarted()
+			if p := phaseOf(t, w, 2); p.Name != mission.YoursAsked || p.Yield.Kind != mission.YieldLook || p.Epoch != 1 {
+				t.Errorf("adopted as the daemon started = %+v", p)
+			}
+		}
+		if a, err := w.AnswerTask("cache", 0, AsYou, "Go on"); err != nil || a.Next != "step 3 waits for the user's decision" {
+			t.Errorf("going on (restarted %v): %+v, %v", restarted, a, err)
+		}
+		if st := stepOf(t, w, 2); !st.Accepted() || st.Record.Why != "the user went on" {
+			t.Errorf("step 2 (restarted %v) = %+v", restarted, st.Record)
+		}
 	}
 }
 
