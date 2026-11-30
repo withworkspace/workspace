@@ -176,6 +176,8 @@ func (s Store) KeepPass(dir string, now time.Time) error {
 	if err != nil {
 		return fmt.Errorf("reading its outputs: %w", err)
 	}
+	files = slices.DeleteFunc(files, func(f string) bool { return Within(r.Byproducts, f) })
+	empty = slices.DeleteFunc(empty, func(f string) bool { return Within(r.Byproducts, f) })
 	for _, d := range empty {
 		if err := os.MkdirAll(filepath.Join(tmp, outputsDir, filepath.FromSlash(d)), 0o755); err != nil {
 			return err
@@ -210,11 +212,12 @@ func (s Store) KeepPass(dir string, now time.Time) error {
 	if err := putInPlace(tmp, filepath.Join(s.CacheDir(), r.Key)); err != nil {
 		return err
 	}
-	theirs := slices.Clone(r.Outputs)
+	theirs, byproducts := slices.Clone(r.Outputs), slices.Clone(r.Byproducts)
 	for _, a := range r.After {
 		theirs = append(theirs, a.Outputs...)
+		byproducts = append(byproducts, a.Byproducts...)
 	}
-	if undeclared := changedOutside(r.Dir, began, theirs); len(undeclared) > 0 {
+	if undeclared := changedOutside(r.Dir, began, theirs, byproducts); len(undeclared) > 0 {
 		_ = os.WriteFile(filepath.Join(dir, undeclaredFile), []byte(strings.Join(undeclared, "\n")+"\n"), 0o644) // a note: the pass is kept all the same
 	}
 	if err := os.WriteFile(filepath.Join(dir, keptFile), []byte(r.Key+"\n"), 0o644); err != nil {
@@ -245,9 +248,10 @@ func putInPlace(tmp, to string) error {
 const undeclaredMax = 20
 
 // changedOutside is the files below dir (slashed from it) changed since
-// began that outs don't name, as git finds new, changed and ignored files,
-// past what's skipped. Nothing, where dir isn't in git.
-func changedOutside(dir string, began time.Time, outs []string) []string {
+// began that outs don't name and that aren't byproducts, as git finds new,
+// changed and ignored files, past what's skipped. Nothing, where dir isn't
+// in git.
+func changedOutside(dir string, began time.Time, outs, byproducts []string) []string {
 	said, err := gitIn(dir, "rev-parse", "--show-prefix")
 	if err != nil {
 		return nil
@@ -263,7 +267,7 @@ func changedOutside(dir string, began time.Time, outs []string) []string {
 			continue
 		}
 		name := strings.TrimPrefix(entry[3:], prefix)
-		if MatchesAny(outs, name) {
+		if MatchesAny(outs, name) || Within(byproducts, name) {
 			continue
 		}
 		fi, err := os.Lstat(filepath.Join(dir, filepath.FromSlash(name)))
@@ -327,7 +331,7 @@ func (s Store) Reuse(o Start, e Entry, now time.Time) (r Run, started bool, err 
 		}
 		return Run{}, false, fmt.Errorf("its outputs name %s%s, which have changes not committed: putting the pass back would lose them", strings.Join(mine, ", "), more)
 	}
-	if err := restore(o.Dir, o.Outputs, filepath.Join(e.Path, outputsDir)); err != nil {
+	if err := restore(o.Dir, o.Outputs, o.Byproducts, filepath.Join(e.Path, outputsDir)); err != nil {
 		return Run{}, false, fmt.Errorf("putting back %s's outputs: %w", e.From, err)
 	}
 	if _, err := copyPath(filepath.Join(e.Path, logFile), filepath.Join(dir, logFile)); err != nil && !errors.Is(err, fs.ErrNotExist) {
@@ -344,7 +348,7 @@ func (s Store) Reuse(o Start, e Entry, now time.Time) (r Run, started bool, err 
 		Version: Version, Type: Task, Name: name, N: n, Repo: o.Repo, Worktree: o.Worktree, Dir: o.Dir,
 		Command: o.Command, Args: o.Args, Recipe: o.Recipe, Stop: o.Stop, Began: now, Owner: o.Owner,
 		Created: at, By: o.By, Commit: o.Commit, Dirty: o.Dirty, Reports: o.Reports,
-		Check: o.Check, Chain: o.Chain, Key: e.Key, Outputs: o.Outputs, After: o.After,
+		Check: o.Check, Chain: o.Chain, Key: e.Key, Outputs: o.Outputs, Byproducts: o.Byproducts, After: o.After,
 		Reused: &Reused{From: e.From, Ran: e.Ran, Took: e.Took},
 	}
 	if err := save(rec, dir); err != nil {
@@ -388,13 +392,16 @@ func uncommitted(dir string, outs []string) []string {
 }
 
 // restore puts the outputs kept in from back in dir, once what outs name
-// there now is gone.
-func restore(dir string, outs []string, from string) error {
+// there now is gone, but for its byproducts, which are left as they are.
+func restore(dir string, outs, byproducts []string, from string) error {
 	now, err := Files(dir, outs)
 	if err != nil {
 		return err
 	}
 	for _, f := range now {
+		if Within(byproducts, f) {
+			continue
+		}
 		if err := os.Remove(filepath.Join(dir, filepath.FromSlash(f))); err != nil && !errors.Is(err, fs.ErrNotExist) {
 			return err
 		}

@@ -124,6 +124,21 @@ command = "sleep 300"
 	}
 }
 
+// ws.toml's [run] byproducts are every repo's tasks', before their own.
+func TestRecipes_AWorkspacesByproductsAreEveryRepos(t *testing.T) {
+	w, front := needsFixture(t)
+	w.Config().Run.Byproducts = []string{"**/__pycache__"}
+	write(t, filepath.Join(front, "ws.repo.toml"), `
+[run.task.test]
+command = "pytest"
+inputs = ["src"]
+byproducts = [".pytest_cache"]
+`)
+	if got := w.recipes("frontend", "cache")["test"].Byproducts; strings.Join(got, " ") != "**/__pycache__ .pytest_cache" {
+		t.Errorf("test's byproducts = %v", got)
+	}
+}
+
 // A task run after another has it run first, or reused, and is run only
 // once it has passed. Where both are cached, the first's key is in the
 // second's, and what the first writes isn't read as the second's input.

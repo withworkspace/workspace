@@ -25,7 +25,7 @@ func cacheSaid(r runs.Run) []string {
 		if len(r.Undeclared) >= 20 {
 			more = " and more"
 		}
-		out = append(out, fmt.Sprintf("It changed %s%s, which its outputs don't name: a reuse won't put them back. Name them in outputs if it wrote them.", strings.Join(r.Undeclared, ", "), more))
+		out = append(out, fmt.Sprintf("It changed %s%s, which its outputs don't name: a reuse won't put them back. Name them in outputs if it wrote them, or in byproducts if they don't matter (a cache like __pycache__).", strings.Join(r.Undeclared, ", "), more))
 	}
 	return out
 }

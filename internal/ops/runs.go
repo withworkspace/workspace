@@ -28,8 +28,21 @@ func (w *Workspace) runStore() runs.Store { return runs.Store{Root: w.Root()} }
 
 // recipes is the services and tasks ([run.service.*], [run.task.*]) of a
 // repo's worktree, by name; with no repo, the workspace's own, in ws.toml.
+// A repo's tasks have ws.toml's [run] byproducts before their own.
 func (w *Workspace) recipes(repo, worktree string) map[string]config.RunRecipe {
-	return w.runTables(repo, worktree).Recipes()
+	all := w.runTables(repo, worktree).Recipes()
+	if repo == "" {
+		return all
+	}
+	if above := w.Config().Run.Byproducts; len(above) > 0 {
+		for name, rc := range all {
+			if rc.IsTask() {
+				rc.Byproducts = config.WithByproducts(above, rc.Byproducts)
+				all[name] = rc
+			}
+		}
+	}
+	return all
 }
 
 // runTables is the [run] of a repo's worktree as its ws.repo.toml has it,
