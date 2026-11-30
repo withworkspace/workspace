@@ -3,6 +3,7 @@ package router
 import (
 	"os"
 	"path/filepath"
+	"slices"
 	"sync"
 	"time"
 
@@ -71,4 +72,56 @@ func RunAddress(root string, r runs.Run) string {
 		return a
 	}
 	return r.Link()
+}
+
+// WebAddress is where root's web UI is reached by name, waiting up to
+// within for a router to answer for it. A daemon just started writes its
+// route file a moment after its web UI is up, takes the router's port
+// about then, and a router reads the route files again only each
+// readEvery: asked at once, there's no name yet. pid and web are the
+// daemon's and its web UI's port, so a file from before isn't taken for
+// its. It waits only while the route file is new: one that's been there a
+// while with no router serving it won't have one by waiting.
+func WebAddress(root string, pid, web int, within time.Duration) (string, bool) {
+	until := time.Now().Add(within)
+	for {
+		a, ok, wait := webAddress(filepath.Clean(root), pid, web)
+		if ok {
+			return a, true
+		}
+		if !wait || time.Now().After(until) {
+			return "", false
+		}
+		time.Sleep(webPoll)
+	}
+}
+
+// webPoll is how often WebAddress looks again.
+const webPoll = 100 * time.Millisecond
+
+// webSettles is how long a new route file has for a router to answer for
+// it.
+const webSettles = 5 * time.Second
+
+// webAddress is root's web UI by name, if a router answers for it now; if
+// not, wait is whether it's worth looking again.
+func webAddress(root string, pid, web int) (addr string, ok, wait bool) {
+	files, _ := Read(Dir(), runs.Procs{}) // whose daemons are up is the router's to say
+	i := slices.IndexFunc(files, func(f File) bool { return filepath.Clean(f.Root) == root })
+	if i < 0 || files[i].PID != pid || files[i].Web != web {
+		return "", false, true // its daemon hasn't written it yet
+	}
+	f := files[i]
+	// A router that read the route files just before this one was written
+	// doesn't know the name until it reads them again. Created is to the
+	// second, rounded down.
+	if time.Since(f.Created) <= readEvery+time.Second {
+		return "", false, true
+	}
+	name, named := Names(files)[root]
+	port := servingNow()
+	if !named || port == 0 {
+		return "", false, time.Since(f.Created) < webSettles
+	}
+	return Link(Host("", name), port), true, false
 }

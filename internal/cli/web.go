@@ -6,8 +6,10 @@ import (
 	"os/exec"
 	"runtime"
 	"strings"
+	"time"
 
 	"github.com/spf13/cobra"
+	"github.com/withworkspace/workspace/internal/config"
 	"github.com/withworkspace/workspace/internal/daemon"
 	"github.com/withworkspace/workspace/internal/router"
 	"github.com/withworkspace/workspace/internal/ui"
@@ -104,12 +106,19 @@ func webInfo(root string) (web.Info, string, error) {
 
 // webOrigin is where the web UI is reached: its name on ws's router when
 // names are on and a router is serving them, else 127.0.0.1 and its port.
+// A daemon just started has its name a moment after its web UI is up, so
+// with names on it waits a little for it.
 func webOrigin(root string, info web.Info) string {
-	if a, ok := router.Address(root, ""); ok {
-		return strings.TrimSuffix(a, "/")
+	if local, err := config.ReadLocal(root); err == nil && local.Router.Enabled {
+		if a, ok := router.WebAddress(root, info.Pid, info.Port, webNameWait); ok {
+			return strings.TrimSuffix(a, "/")
+		}
 	}
 	return info.Origin()
 }
+
+// webNameWait is how long, at most, webOrigin waits for the web UI's name.
+var webNameWait = 5 * time.Second
 
 // linkOrigin is link's scheme and host, for saying where it opened
 // without its sign-in token.
