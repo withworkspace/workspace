@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/withworkspace/workspace/internal/github"
 	"github.com/withworkspace/workspace/internal/mission"
 )
 
@@ -205,5 +206,37 @@ func TestAdvance_StepsOfYours(t *testing.T) {
 	ds, _ := w.Missions.Decisions("cache")
 	if len(ds) == 0 || ds[len(ds)-1].What != "Yes, the cache" {
 		t.Errorf("the decision wasn't kept: %+v", ds)
+	}
+}
+
+// An Open Pull Request step's phase follows its pull request, as ws sees
+// GitHub say it stands, and its merge passes the step through its kind.
+func TestAdvance_OpenPullRequest(t *testing.T) {
+	w, _, _ := prFixture(t)
+	// Reached before phases were kept: adopted where its records show.
+	if _, _, _, p, kept, ok := w.machineStep("cache"); !ok || kept != 0 || p.Name != mission.PRStepOpen {
+		t.Fatalf("adopted as %+v (kept %d, %v)", p, kept, ok)
+	}
+	watchPR(t, w, github.PR{State: "OPEN", StatusRollup: "failure"})
+	if p := phaseOf(t, w, 1); p.Name != mission.PRStepRed || p.Yield.Kind != mission.YieldDo || p.Epoch != 1 {
+		t.Errorf("checks failing = %+v", p)
+	}
+	watchPR(t, w, github.PR{State: "OPEN", StatusRollup: "success", ReviewDecision: "REVIEW_REQUIRED"})
+	if p := phaseOf(t, w, 1); p.Name != mission.PRStepOpen || p.Yield.Kind != mission.YieldOutside || p.Epoch != 2 {
+		t.Errorf("waiting for review = %+v", p)
+	}
+	// Said again where it stands (the daemon, each minute), it stays.
+	w.stood("cache")
+	if p := phaseOf(t, w, 1); p.Epoch != 2 {
+		t.Errorf("stood again = %+v", p)
+	}
+	pr := github.PR{Number: 5}
+	m := mustLoad(t, w, "cache")
+	w.WatchPRs([]MissionView{{M: m, State: mission.Review, Capsules: []CapsuleView{{Capsule: m.Capsules[0], Exists: true, PR: &pr, PRS: mission.PRMerged}}}})
+	if st := stepOf(t, w, 1); !st.Accepted() || st.Record.AcceptedBy != "ws" || st.Record.Why != "frontend/one's pull request merged" {
+		t.Errorf("merged: step 1 = %+v", st.Record)
+	}
+	if p := phaseOf(t, w, 2); p.Name != mission.YoursAsked {
+		t.Errorf("then, at the review = %+v", p)
 	}
 }

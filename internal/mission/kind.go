@@ -64,6 +64,13 @@ const (
 	// the planner's (Text says how).
 	StepPlanProposed = "plan-proposed"
 	StepPlanWritten  = "plan-written"
+	// StepStood: ws moved the step by its own hand (opened its pull
+	// request, read what GitHub says of it), and says where it now
+	// stands: Text is where, By who's at it, where someone is.
+	StepStood = "stood"
+	// StepPRMerged: the step's pull request (from the capsule Text)
+	// merged.
+	StepPRMerged = "pr-merged"
 )
 
 // StepEvent is something that happened at a step.
@@ -105,6 +112,11 @@ const (
 	// EffectAskPlanner: ask the planner, in its conversation, Text. It
 	// comes to a StepPlannerAsked, or a StepPlannerFailed.
 	EffectAskPlanner = "ask-planner"
+	// EffectOpenPR: open the step's pull request, or pull requests, Text
+	// what's to be said of the step before. It comes to a StepStood.
+	EffectOpenPR = "open-pr"
+	// EffectUnask: what ws asked you of its own, at no step, is moot.
+	EffectUnask = "unask"
 )
 
 // Effect is one thing for ws to do.
@@ -159,6 +171,10 @@ type StepCtx struct {
 	Look, Capsule string
 	// OrchestratorOn is whether the orchestrator's there to be woken.
 	OrchestratorOn bool
+	// Stand is where the step stands, as ws reads it off the mission's
+	// records, for a kind whose phase follows what ws does at it (an Open
+	// Pull Request step), and StandWho who's at it, where someone is.
+	Stand, StandWho string
 }
 
 // StepKind is a kind of step, as a machine.
@@ -184,6 +200,8 @@ func KindOf(st *Step) (StepKind, bool) {
 		return yoursKind{}, true
 	case StepPlan:
 		return planKind{}, true
+	case StepOpenPR:
+		return prKind{}, true
 	}
 	return nil, false
 }

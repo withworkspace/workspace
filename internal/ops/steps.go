@@ -27,6 +27,7 @@ import (
 // started, or the pull request opened. It says what it did.
 func (w *Workspace) startStep(m *mission.Mission, st mission.StageState) string {
 	if st.Step != nil && st.Step.Type == mission.StepOpenPR {
+		defer w.stood(m.Slug)
 		// Its pull requests open, drafts: going on marks them ready.
 		var said []string
 		for _, capsule := range w.stepCapsules(m, st) {
@@ -302,6 +303,7 @@ func (w *Workspace) RetryOpenPRStep(slug, capsule string) string {
 	if !slices.Contains(w.stepCapsules(m, cur), capsule) {
 		return ""
 	}
+	defer w.stood(slug)
 	if seen := seenOf(m, capsule); seen != nil && !seen.Merged && !seen.Closed {
 		// Open already: a draft waiting on this review is marked ready.
 		return w.readyOnApproval(m, cur, capsule)
@@ -340,12 +342,14 @@ func (w *Workspace) PassOnMerge(slug, capsule string) bool {
 		if !strings.HasPrefix(said, "passed") {
 			return said != ""
 		}
-	} else if w.passStep(slug, cur.N, "ws", capsule+"'s pull request merged", mission.StepOpenPR) == "" {
-		return false
+	} else {
+		// Its kind's to pass (mission's prKind): what ws asked about the
+		// pull request while it was open is moot then, and so is what the
+		// orchestrator asked at the step (whether to merge it, what to do
+		// about a check).
+		adv, _ := w.advance(slug, cur.N, mission.StepEvent{Kind: mission.StepPRMerged, Text: capsule}, AsWS)
+		return adv.Passed
 	}
-	// What ws asked about the pull request while it was open is moot, and
-	// so is what the orchestrator asked at the step (whether to merge it,
-	// what to do about a check).
 	logFailed(w.Missions.Ask(slug, "", "ws"))
 	w.settleAsked(m, cur.N, began, "pull request merged")
 	return true

@@ -3,6 +3,7 @@ package ops
 import (
 	"errors"
 	"fmt"
+	"slices"
 
 	"github.com/withworkspace/workspace/internal/mission"
 )
@@ -62,7 +63,58 @@ func (w *Workspace) machineStep(slug string) (m *mission.Mission, st mission.Sta
 
 // stepCtx is what a kind reads of step st as an event reaches it.
 func (w *Workspace) stepCtx(m *mission.Mission, st mission.StageState) mission.StepCtx {
-	return mission.StepCtx{M: m, Step: st, Now: w.now(), OrchestratorOn: w.Config().OrchestratorEnabled()}
+	c := mission.StepCtx{M: m, Step: st, Now: w.now(), OrchestratorOn: w.Config().OrchestratorEnabled()}
+	if st.Step.Type == mission.StepOpenPR {
+		c.Stand, c.StandWho = w.prStand(m, st)
+	}
+	return c
+}
+
+// prStand is where the Open Pull Request step st stands, as the mission's
+// records show it: asked of you, being written, crew at work in its
+// capsule, or as its pull request was last seen (mission.PRStandOf), the
+// most pressing of several. "" when none of those: nothing's open, and
+// nothing says why. who is the crew at work.
+func (w *Workspace) prStand(m *mission.Mission, st mission.StageState) (stand, who string) {
+	if _, asked := m.StepTask(st.N); asked {
+		return mission.PRStepYours, ""
+	}
+	for _, p := range m.WritingPRs {
+		if p.Step == st.N {
+			return mission.PRStepWriting, ""
+		}
+	}
+	capsules := w.stepCapsules(m, st)
+	for _, c := range m.Crew {
+		if slices.Contains(capsules, c.Capsule) && c.Role == "" && c.Ended == nil && !c.HandedBack(m) {
+			return mission.PRStepCrew, c.ID
+		}
+	}
+	rank := []string{mission.PRStepRed, mission.PRStepReady, mission.PRStepAsking, mission.PRStepOpen}
+	for _, capsule := range capsules {
+		seen := seenOf(m, capsule)
+		if seen == nil || seen.Number == 0 || seen.Merged || seen.Closed {
+			continue
+		}
+		at := mission.PRStandOf(*seen)
+		if stand == "" || slices.Index(rank, at) < slices.Index(rank, stand) {
+			stand = at
+		}
+	}
+	return stand, ""
+}
+
+// stood says where the step the mission is at now stands, to its kind,
+// for a kind whose phase follows what ws does at it (an Open Pull Request
+// step): after ws has opened its pull request, read what GitHub says of
+// it, or marked it ready.
+func (w *Workspace) stood(slug string) {
+	m, st, _, _, _, ok := w.machineStep(slug)
+	if !ok || st.Step.Type != mission.StepOpenPR {
+		return
+	}
+	stand, who := w.prStand(m, st)
+	w.advance(slug, st.N, mission.StepEvent{Kind: mission.StepStood, Text: stand, By: who}, AsWS) //nolint:errcheck // moved on meanwhile: nothing to say
 }
 
 // enterCtx is what a kind reads of step st as the mission reaches it: what
@@ -139,6 +191,11 @@ func (w *Workspace) advance(slug string, n int, e mission.StepEvent, by Actor) (
 			e.Now = w.now()
 		}
 		next := kind.On(w.stepCtx(m, st), p, e)
+		if kept == 0 && next.Phase == nil && next.Exit == nil {
+			// Reached before phases were kept, and staying where its kind
+			// adopted it: that's kept from now.
+			next.Phase = &p
+		}
 		follows, err := w.follow(slug, st, kept, next, by, &out)
 		if err != nil || follows == nil {
 			return out, err
@@ -189,6 +246,11 @@ func (w *Workspace) follow(slug string, st mission.StageState, kept int, next mi
 	}
 	if x.Plain || x.By == AsWS.By() {
 		if said := w.passStep(slug, st.N, x.By, x.Why, st.Step.Type); said != "" {
+			for _, f := range x.After {
+				if _, err := w.effect(slug, st, f, out); err != nil {
+					return nil, err
+				}
+			}
 			settle()
 			out.Said, out.Passed = said, true
 		}
@@ -256,6 +318,19 @@ func (w *Workspace) effect(slug string, st mission.StageState, f mission.Effect,
 		}
 	case mission.EffectWake:
 		w.Notify(slug, mission.OrchestratorEvent{Trigger: f.Text})
+	case mission.EffectOpenPR:
+		m, err := w.Missions.Load(slug)
+		if err != nil {
+			return nil, wrap(err)
+		}
+		out.Said = w.openPRStep(m, st, f.Text)
+		if m, err = w.Missions.Load(slug); err != nil {
+			return nil, wrap(err)
+		}
+		stand, who := w.prStand(m, st)
+		return &mission.StepEvent{Kind: mission.StepStood, Text: stand, By: who}, nil
+	case mission.EffectUnask:
+		logFailed(w.Missions.Ask(slug, "", "ws"))
 	case mission.EffectAskPlanner:
 		m, err := w.Missions.Load(slug)
 		if err != nil {

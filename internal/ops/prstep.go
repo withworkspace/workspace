@@ -74,6 +74,7 @@ func (w *Workspace) WatchPRs(views []MissionView) {
 			merged = merged || now.Merged
 			if atStep {
 				w.atPRStep(slug, st, capsule, now, events)
+				w.stood(slug)
 				continue
 			}
 			if now.Merged && w.PassOnMerge(slug, capsule) {
@@ -419,6 +420,7 @@ func (w *Workspace) MarkReady(slug, capsule string, by Actor) (string, error) {
 	}
 	w.opts.PRs.Forget(repo)
 	w.youActed(m.Slug, by)
+	w.stood(m.Slug)
 	return fmt.Sprintf("marked %s ready for review: step %d passes on merge", ref, cur.N), nil
 }
 

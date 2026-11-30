@@ -268,7 +268,7 @@ func (w *Workspace) reachStep(m *mission.Mission, acc, next mission.StageState) 
 	case mission.StepWait:
 		return w.reachWait(m, done, next)
 	case mission.StepOpenPR:
-		return w.openPRStep(m, next, done)
+		return w.enterStep(m, done, next)
 	}
 	return w.startStage(m, next)
 }
