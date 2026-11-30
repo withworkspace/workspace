@@ -1,5 +1,7 @@
 package acp
 
+import "encoding/json"
+
 // Usage is what a turn spent, as the agent says in its prompt's response
 // (ACP's PromptResponse.usage): tokens sent that weren't cached, written
 // (thinking among them), and read from and written to the cache. Model is
@@ -16,7 +18,9 @@ type Usage struct {
 	CacheWrite int64  `json:"cacheWrite,omitempty"`
 }
 
-// promptResponse is session/prompt's answer.
+// promptResponse is session/prompt's answer. Its _meta is kept whole too
+// (Raw), as an agent's own: what one says there of what a turn spent, in
+// a shape ws doesn't read yet, is then in the record to be read later.
 type promptResponse struct {
 	StopReason string `json:"stopReason"`
 	Usage      *struct {
@@ -32,6 +36,18 @@ type promptResponse struct {
 			} `json:"model_usage"`
 		} `json:"quota"`
 	} `json:"_meta"`
+	Raw struct {
+		Meta json.RawMessage `json:"_meta"`
+	} `json:"-"`
+}
+
+// UnmarshalJSON reads the response, keeping its _meta as it came.
+func (r *promptResponse) UnmarshalJSON(data []byte) error {
+	type plain promptResponse
+	if err := json.Unmarshal(data, (*plain)(r)); err != nil {
+		return err
+	}
+	return json.Unmarshal(data, &r.Raw)
 }
 
 // usage is what the response says the turn spent: nil for nothing.

@@ -53,7 +53,7 @@ var allowed = map[string][]string{
 	"space":        {"workspace"},
 	"nav":          {"nav/grammars/typespec"},
 	"harness":      {"acp"},
-	"spend":        {"harness"}, // what agents spent, as their harness reports it
+	"spend":        {"harness", "config"}, // what agents spent, as their harness reports it, priced as [prices] says
 	"prompt":       domain,
 	"turn":         {"harness", "acp", "execlog", "spend"},
 	"crew":         {"harness", "mission", "termpane", "execlog", "acp"},

@@ -29,6 +29,7 @@ const (
 	appTopic          = "app:"        // an app's run: <name>, or <name>@<repo>/<worktree>
 	docTopic          = "doc:"        // a document being edited: <slug>/<ref>, the slug "" for the workspace's
 	screenTopic       = "screen:"     // a running crew's screen: <slug>/<crew>
+	spendTopic        = "spend:"      // what's been spent on a mission: its slug
 )
 
 // reread is the change that says only that a thing's changed: its
@@ -295,7 +296,7 @@ func topicKey(topic, prefix string) (string, bool) {
 		return "", false
 	}
 	switch prefix {
-	case missionTopic:
+	case missionTopic, spendTopic:
 		return key, !strings.Contains(key, "/")
 	case conversationTopic:
 		scope, id, ok := strings.Cut(key, "/")

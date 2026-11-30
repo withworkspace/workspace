@@ -31,7 +31,17 @@ export function said(s: Setting, v: unknown): string {
 // its control: a switch as On or Off, a choice by its label.
 export function valueSaid(s: Setting, v: unknown = s.value): string {
   if (typeof v === "boolean") return v ? "On" : "Off";
+  if (s.kind === "price") return priceSaid(v);
   return said(s, v);
+}
+
+// priceSaid is a price as a line says it: $4 in, $20 out, $8 cache
+// write, $0.2 cache read; "" for none.
+function priceSaid(v: unknown): string {
+  if (!v || typeof v !== "object") return "";
+  const p = v as Record<string, number | undefined>;
+  const at = (n: number | undefined) => "$" + String(Number((n ?? 0).toFixed(4)));
+  return `${at(p.input)} in, ${at(p.output)} out, ${at(p.cacheWrite)} cache write, ${at(p.cacheRead)} cache read`;
 }
 
 // A Row is a line of a section: a setting, or one of the page's own. The
@@ -125,7 +135,7 @@ export function sectionsOf(info?: SettingsInfo): Section[] {
   const notifications = section("notifications", "Notifications", "bell", "Desktop notifications, and where updates are sent.");
   let feed: Block | undefined;
   const fromEach: Block[] = [];
-  const agents = section("agents", "Agents", "terminal", "Agent CLI and model for each role.", "How work goes");
+  const agents = section("agents", "Agents", "terminal", "Agent CLI and model for each role, and what their tokens cost.", "How work goes");
   const missions = section("missions", "Missions", "flag", "How missions are briefed and moved on, and guarantees for every mission.");
   const team = section("team", "Team page", "user", "What the Team page says about each change, and how far back it looks.");
   const repos = section("repos", "Repos", "branch", "The team's repos, and how they are cloned and fetched.");
@@ -181,6 +191,9 @@ export function sectionsOf(info?: SettingsInfo): Section[] {
         break;
       case "notifications":
         feed = { id: "feed", title: "What happened", about: g.about, rows: rows(g.settings, g.title) };
+        break;
+      case "prices":
+        agents.blocks.push({ id: g.id, title: g.title, about: g.about, rows: rows(g.settings, g.title) });
         break;
       case "updates":
         about.blocks.push({ id: g.id, title: g.title, rows: rows(g.settings, g.title) });

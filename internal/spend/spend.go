@@ -18,6 +18,7 @@ import (
 	"errors"
 	"io"
 	"os"
+	"strings"
 	"time"
 
 	"github.com/withworkspace/workspace/internal/harness"
@@ -49,6 +50,34 @@ func init() {
 			bytes INTEGER NOT NULL,
 			last TEXT NOT NULL
 		) WITHOUT ROWID;
+	`), store.SQL(`
+		-- Which of the mission's steps it was spent on (0: none, or not
+		-- known), and whether it's ws's estimate (an agent that doesn't
+		-- say what it spends: estimated from what ws's record of its
+		-- session holds) rather than what the harness said.
+		CREATE TABLE spend_new (
+			source TEXT NOT NULL,
+			model TEXT NOT NULL,
+			day TEXT NOT NULL,
+			step INTEGER NOT NULL DEFAULT 0,
+			mission TEXT NOT NULL,
+			kind TEXT NOT NULL,
+			subject TEXT NOT NULL,
+			harness TEXT NOT NULL,
+			input INTEGER NOT NULL DEFAULT 0,
+			output INTEGER NOT NULL DEFAULT 0,
+			cache_write INTEGER NOT NULL DEFAULT 0,
+			cache_read INTEGER NOT NULL DEFAULT 0,
+			cost REAL,
+			estimated INTEGER NOT NULL DEFAULT 0,
+			PRIMARY KEY (source, model, day, step)
+		) WITHOUT ROWID;
+		INSERT INTO spend_new (source, model, day, mission, kind, subject, harness, input, output, cache_write, cache_read, cost)
+			SELECT source, model, day, mission, kind, subject, harness, input, output, cache_write, cache_read, cost FROM spend;
+		DROP TABLE spend;
+		ALTER TABLE spend_new RENAME TO spend;
+		CREATE INDEX spend_mission ON spend (mission, kind);
+		CREATE INDEX spend_day ON spend (day);
 	`))
 }
 
@@ -71,6 +100,11 @@ type For struct {
 	Mission string // "" for the workspace's own
 	Kind    string
 	Subject string // the crew, the conversation, the run
+	// Step is the mission's step it was spent on: a crew's, as the crew
+	// was at it when its session was read (so a crew carried on from one
+	// step to the next is split between them, a read or so late); a
+	// check's. 0 for none.
+	Step int
 }
 
 // Keep keeps what a headless run spent. source names the run, and is the
@@ -91,21 +125,37 @@ func Keep(root, source string, f For, harnessName string, at time.Time, usage []
 				cost = u.Cost
 			}
 			if _, err := tx.Exec(`INSERT OR REPLACE INTO spend
-				(source, model, day, mission, kind, subject, harness, input, output, cache_write, cache_read, cost)
-				VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-				source, u.Model, day, f.Mission, f.Kind, f.Subject, harnessName,
-				u.Input, u.Output, u.CacheWrite, u.CacheRead, cost); err != nil {
+				(source, model, day, step, mission, kind, subject, harness, input, output, cache_write, cache_read, cost, estimated)
+				VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+				source, u.Model, day, f.Step, f.Mission, f.Kind, f.Subject, harnessName,
+				u.Input, u.Output, u.CacheWrite, u.CacheRead, cost, u.Estimated); err != nil {
 				return err
 			}
 		}
-		tx.Changed(Topic)
+		changed(tx, f)
 		return nil
 	})
 }
 
-// Topic is what a change to what's spent says changed: its own, as nothing
-// shown yet reads it, and a crew's session is read every few minutes.
+// Topic is what a change to what's spent says changed: its own, as a
+// crew's session is read every few minutes and pages showing a mission
+// shouldn't look again for it. MissionTopic(slug) is the same for what
+// was spent on one mission: what a page showing it follows. (A
+// conversation's turn is kept as it ends, so a page showing it is told by
+// the conversation's own change.)
 const Topic = "spend"
+
+// MissionTopic is the topic a change to what's spent on mission slug says
+// changed.
+func MissionTopic(slug string) string { return "spend:" + slug }
+
+// changed says what spending for f changed.
+func changed(tx *store.Tx, f For) {
+	tx.Changed(Topic)
+	if f.Mission != "" {
+		tx.Changed(MissionTopic(f.Mission))
+	}
+}
 
 // SessionSource is the source a crew's session is kept under: its
 // harness's session, or (for one ws keeps the record of, an ACP crew's)
@@ -182,13 +232,14 @@ func ReadSession(root, path, source string, f For, harnessName, model string) (b
 		}
 		for _, s := range spent {
 			if _, err := tx.Exec(`INSERT INTO spend
-				(source, model, day, mission, kind, subject, harness, input, output, cache_write, cache_read)
-				VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-				ON CONFLICT (source, model, day) DO UPDATE SET
+				(source, model, day, step, mission, kind, subject, harness, input, output, cache_write, cache_read, estimated)
+				VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+				ON CONFLICT (source, model, day, step) DO UPDATE SET
 					input = input + excluded.input, output = output + excluded.output,
-					cache_write = cache_write + excluded.cache_write, cache_read = cache_read + excluded.cache_read`,
-				source, s.Model, s.Day, f.Mission, f.Kind, f.Subject, harnessName,
-				s.Input, s.Output, s.CacheWrite, s.CacheRead); err != nil {
+					cache_write = cache_write + excluded.cache_write, cache_read = cache_read + excluded.cache_read,
+					estimated = estimated OR excluded.estimated`,
+				source, s.Model, s.Day, f.Step, f.Mission, f.Kind, f.Subject, harnessName,
+				s.Input, s.Output, s.CacheWrite, s.CacheRead, s.Estimated); err != nil {
 				return err
 			}
 		}
@@ -197,40 +248,79 @@ func ReadSession(root, path, source string, f For, harnessName, model string) (b
 			return err
 		}
 		if len(spent) > 0 || restart {
-			tx.Changed(Topic)
+			changed(tx, f)
 		}
 		return nil
 	})
 	return len(spent) > 0, err
 }
 
-// Line is what was spent on one model, for one kind of thing, as kept.
+// Line is what was spent on one model, for one thing on one step, as
+// kept: on one day, where it's read by day.
 type Line struct {
-	Kind, Harness string
+	Mission, Kind, Subject, Harness string
+	Step                            int
+	Day                             string // "" unless read by day
 	harness.Usage
 	// Costed: the harness gave its own figure for all of it (Cost).
 	Costed bool
 }
 
-// OfMission is what's been spent on a mission ("" for the workspace's
-// own), by what it was for and model.
-func OfMission(root, mission string) ([]Line, error) {
+// Query is what to read. Mission is the mission's ("" for the
+// workspace's own) unless All; Kind and Subject narrow it to what was
+// spent for one thing (a conversation: Talk and its id); Since is from
+// that day on (UTC: "" from the start). ByDay keeps each day apart.
+type Query struct {
+	All           bool
+	Mission       string
+	Kind, Subject string
+	Since         string
+	ByDay         bool
+}
+
+// Read is what's been spent as q says, a line for each thing, step,
+// harness and model (and day, by day), and whether it's estimated.
+func Read(root string, q Query) ([]Line, error) {
 	db, err := store.Open(root)
 	if err != nil {
 		return nil, err
 	}
+	var where []string
+	var args []any
+	if !q.All {
+		where, args = append(where, "mission = ?"), append(args, q.Mission)
+	}
+	if q.Kind != "" {
+		where, args = append(where, "kind = ?"), append(args, q.Kind)
+	}
+	if q.Subject != "" {
+		where, args = append(where, "subject = ?"), append(args, q.Subject)
+	}
+	if q.Since != "" {
+		where, args = append(where, "day >= ?"), append(args, q.Since)
+	}
+	day := "''"
+	if q.ByDay {
+		day = "day"
+	}
+	query := `SELECT mission, kind, subject, harness, model, step, ` + day + `, estimated,
+			sum(input), sum(output), sum(cache_write), sum(cache_read), coalesce(sum(cost), 0), count(cost) = count(*)
+		FROM spend`
+	if len(where) > 0 {
+		query += " WHERE " + strings.Join(where, " AND ")
+	}
+	query += ` GROUP BY 1, 2, 3, 4, 5, 6, 7, 8 ORDER BY 7, 1, 2, 6, 3, 4, 5, 8`
 	var out []Line
 	err = db.Read(context.Background(), func(tx *store.Tx) error {
-		rows, err := tx.Query(`SELECT kind, harness, model, sum(input), sum(output), sum(cache_write), sum(cache_read),
-				coalesce(sum(cost), 0), count(cost) = count(*)
-			FROM spend WHERE mission = ? GROUP BY kind, harness, model ORDER BY kind, harness, model`, mission)
+		rows, err := tx.Query(query, args...)
 		if err != nil {
 			return err
 		}
 		defer rows.Close()
 		for rows.Next() {
 			var l Line
-			if err := rows.Scan(&l.Kind, &l.Harness, &l.Model, &l.Input, &l.Output, &l.CacheWrite, &l.CacheRead, &l.Cost, &l.Costed); err != nil {
+			if err := rows.Scan(&l.Mission, &l.Kind, &l.Subject, &l.Harness, &l.Model, &l.Step, &l.Day, &l.Estimated,
+				&l.Input, &l.Output, &l.CacheWrite, &l.CacheRead, &l.Cost, &l.Costed); err != nil {
 				return err
 			}
 			out = append(out, l)
@@ -255,4 +345,32 @@ func Tokens(root, kind, subject string, since time.Time) (int64, error) {
 			kind, subject, since.UTC().Format("2006-01-02")).Scan(&n)
 	})
 	return n, err
+}
+
+// Spent is a harness and model something's been spent on.
+type Spent struct{ Harness, Model string }
+
+// Models are the harnesses and models anything's been spent on.
+func Models(root string) ([]Spent, error) {
+	db, err := store.Open(root)
+	if err != nil {
+		return nil, err
+	}
+	var out []Spent
+	err = db.Read(context.Background(), func(tx *store.Tx) error {
+		rows, err := tx.Query(`SELECT DISTINCT harness, model FROM spend ORDER BY 1, 2`)
+		if err != nil {
+			return err
+		}
+		defer rows.Close()
+		for rows.Next() {
+			var s Spent
+			if err := rows.Scan(&s.Harness, &s.Model); err != nil {
+				return err
+			}
+			out = append(out, s)
+		}
+		return rows.Err()
+	})
+	return out, err
 }

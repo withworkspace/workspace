@@ -22,6 +22,9 @@ import { MissionSideRun } from "./MissionSideRun";
 import { ParkButton } from "./ParkButton";
 import { SideAbout } from "./SideAbout";
 import { Text } from "../../ui/Text";
+import { figureOf, spendRows } from "../../spend/spend";
+import { useMissionSpend } from "../../spend/store";
+import { MissionSpend } from "../MissionSpend";
 
 // How many of its outputs the details list: the rest are on Work.
 export const sideArtifacts = 6;
@@ -54,6 +57,8 @@ export function Side({
 }) {
   const live = d.crew.filter((c) => !c.ended);
   const accepted = d.stages.filter((s) => s.state === "accepted").length;
+  const spent = useMissionSpend(d.slug);
+  const figure = figureOf(spent);
   return (
     <MissionSide over={over} open={open}>
       <MissionSideFacts>
@@ -73,6 +78,11 @@ export function Side({
         {updated && (
           <MissionSideFact label="Updated">
             <Time iso={updated} as="relative" />
+          </MissionSideFact>
+        )}
+        {spent && !figure.nothing && (
+          <MissionSideFact label="Spent">
+            <MissionSpend figure={figure} rows={spendRows(spent)} />
           </MissionSideFact>
         )}
         <MissionSideFact label="Slug">

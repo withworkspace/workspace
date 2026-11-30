@@ -9,6 +9,7 @@ import { CrewBadge } from "../CrewBadge";
 import { latestPlan } from "./groups";
 import { MissionCrewDock } from "./MissionCrewDock";
 import { MissionCrewHead } from "./MissionCrewHead";
+import { SpendFigure } from "../../spend/SpendFigure";
 import { Segment, Segmented } from "../../ui/Segmented";
 import { MissionCrewPlan } from "./MissionCrewPlan";
 import { MissionCrewScreen } from "./MissionCrewScreen";
@@ -50,7 +51,7 @@ function MissionCrewPage({ children }: { children: ReactNode }) {
 export const Heads: StoryObj = {
   render: () => (
     <MissionCrewPage>
-      <MissionCrewHead name={<CrewBadge id="c2" live />} status={crewStatus(crewAt("working", { status: undefined }))} runs="claude on sonnet" capsule="demo/work-across-repos" termTitle="✳ Greet by name" view={view} actions={stop} />
+      <MissionCrewHead name={<CrewBadge id="c2" live />} status={crewStatus(crewAt("working", { status: undefined }))} runs="claude on sonnet" capsule="demo/work-across-repos" termTitle="✳ Greet by name" spent={<SpendFigure words="$3.18" estimated />} view={view} actions={stop} />
       <MissionCrewHead name="Briefing agent b1" status={crewStatus(crewAt("waiting", { id: "b1", role: "briefing", status: undefined }))} runs="briefing" view={view} actions={stop} />
       <MissionCrewHead name={<CrewBadge id="c2" live />} status={crewStatus(crewAt("question", { structured: true, status: undefined }))} runs="cursor-acp" acp capsule="demo/work-across-repos" actions={stop} />
       <MissionCrewHead name={<CrewBadge id="c2" />} status={notRunning} runs="claude on sonnet" capsule="demo/work-across-repos" view={view} />

@@ -460,8 +460,14 @@ comment() {
 }
 
 # pr_is <repo> <branch> <json>: what "GitHub" says of the pull request
-# open from the branch, laid over what it said.
+# open from the branch, laid over what it said. ws opens a pull request
+# behind the step that asks for it, so it waits for it to be open.
 pr_is() {
+	local tries=0
+	until grep -q "\"headRefName\": *\"$2\"" "$dir/.remotes/github.json" 2>/dev/null || [ $tries -ge 150 ]; do
+		sleep 0.2
+		tries=$((tries + 1))
+	done
 	PR_REPO="$1" PR_BRANCH="$2" PR_IS="$3" node -e '
 		const fs = require("fs"), file = process.argv[1], e = process.env;
 		const all = JSON.parse(fs.readFileSync(file, "utf8"));
@@ -710,9 +716,11 @@ EOF
 at "$slug" 2
 "$ws" mission accept -m "$slug" "That's the cause. Round once for each rate, as the PDF shows it." >/dev/null
 at "$slug" 3
-says "$slug" c1 prompt
-work "$slug" c1 api/tax-rounding 2 "fix(invoice): tax is rounded once for each rate, not on every line"
-done_with "$slug" c1 api/tax-rounding "Fixed: tax is worked out for each rate on what its lines come to, and rounded once. INV-0388 comes to £3.56." <<'EOF'
+# Step 3 is fresh crew's, carrying on from c1's handoff.
+crew "$slug" c2
+says "$slug" c2 prompt
+work "$slug" c2 api/tax-rounding 2 "fix(invoice): tax is rounded once for each rate, not on every line"
+done_with "$slug" c2 api/tax-rounding "Fixed: tax is worked out for each rate on what its lines come to, and rounded once. INV-0388 comes to £3.56." <<'EOF'
 ## Done
 - `Invoice.TaxByRate` works the tax out for each rate on the net of its lines, rounded once. `Invoice.Tax` adds those up, so the total is what the PDF's rows add up to.
 - `Line.Tax` is gone: nothing a customer sees used it.
@@ -731,7 +739,7 @@ done_with "$slug" c1 api/tax-rounding "Fixed: tax is worked out for each rate on
 - `internal/invoice/invoice.go`
 EOF
 at "$slug" 4
-says "$slug" c1 stop
+says "$slug" c2 stop
 comment "$slug" api/tax-rounding internal/invoice/invoice.go 55 question "Half away from zero, as before? Worth saying which in ADR 0001, now this is the one place tax is rounded."
 
 

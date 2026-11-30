@@ -146,6 +146,8 @@ type Server struct {
 	// next.
 	views viewCache
 	talks *keyedHub // conversations'
+	// spends are what's spent on missions, told as the ledger moves.
+	spends *keyedHub
 	// transcripts is crew's sessions', each read as it grows by whoever
 	// follows it (followed).
 	transcripts *keyedHub
@@ -318,6 +320,10 @@ func (s *Server) Start() error {
 	s.missions.change = func(slug string, was any) (any, any) { return s.missionChange(slug, was) }
 	s.missions.version = func(slug string) int64 { return s.views.versionOf(missionTopic + slug) }
 	go s.missions.run(s.ctx)
+	// What's spent on a mission moves as crew sessions are read (every few
+	// minutes) and runs end: told by the records, looked at every sweep.
+	s.spends = newKeyedHub(spendTopic, max(s.Poll, s.Sweep), func(slug string) string { return s.App.SpendStamp(slug) })
+	go s.spends.run(s.ctx)
 	// A conversation's agent writes its steps as it answers, which the
 	// records don't see: looked at every second while it's followed, as
 	// often as a page read one again before.
@@ -373,6 +379,8 @@ func (s *Server) Start() error {
 			s.missions.tell(key)
 		} else if key, ok := topicKey(topic, conversationTopic); ok {
 			s.talks.tell(key)
+		} else if key, ok := topicKey(topic, spendTopic); ok {
+			s.spends.tell(key)
 		} else if topic == topicWorkspace {
 			ws.nudge()
 		} else if topic == topicAutomations {
@@ -569,6 +577,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /api/missions/{slug}/runs/stop", s.stopRun)
 	mux.HandleFunc("GET /api/automations", s.automations)
 	mux.HandleFunc("GET /api/lessons", s.lessons)
+	mux.HandleFunc("GET /api/spend", s.spend)
 	mux.HandleFunc("POST /api/lessons/{id}/state", s.lessonState)
 	mux.HandleFunc("POST /api/lessons/{id}/mission", s.lessonMission)
 	mux.HandleFunc("GET /api/actions", s.actions)
@@ -986,6 +995,9 @@ func (s *Server) follow(topic, app string) (ch <-chan told, done func(), status 
 	}
 	if key, ok := topicKey(topic, conversationTopic); ok {
 		subscribe = func() (<-chan told, func()) { return s.talks.subscribe(key) }
+	}
+	if slug, ok := topicKey(topic, spendTopic); ok {
+		subscribe = func() (<-chan told, func()) { return s.spends.subscribe(slug) }
 	}
 	if key, ok := topicKey(topic, transcriptTopic); ok {
 		subscribe = func() (<-chan told, func()) { return s.transcripts.subscribe(key) }
