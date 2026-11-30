@@ -242,6 +242,13 @@ func (k crewKind) On(c StepCtx, p StepPhase, e StepEvent) Next {
 			return Next{}
 		}
 		return to(p, crewRests(c))
+	case StepRestarted:
+		// Starting its crew, and passing it, went with the daemon before
+		// this one: it's where that left it. Its checks and the
+		// orchestrator's run are run again, and it waits on them still.
+		if p.Name == CrewStepStarting || p.Name == CrewStepPassing {
+			return to(p, crewRests(c))
+		}
 	case StepSettled:
 		// What it was in the middle of is over, with nothing more to
 		// follow: where it rests.

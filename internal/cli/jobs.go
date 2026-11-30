@@ -95,5 +95,20 @@ func spawnAnswer(kind string) func(root, slug, id string) {
 func endPlanning(root string, j job.Job) {
 	if j.Kind == job.Answer && j.Mission != "" {
 		mission.Store{Root: root}.EndPlanning(j.Mission, j.ID) //nolint:errcheck // a mark
+		plannerTurnOver(root, j.Mission)                       // the planner's step, if it's at it
+	}
+}
+
+// plannerTurnOver tells the step a mission is at that a turn of the
+// planner's is over. It's set as the package starts, not where it's
+// declared: what loads the workspace's operations is what starts these
+// jobs.
+var plannerTurnOver = func(root, slug string) {}
+
+func init() {
+	plannerTurnOver = func(root, slug string) {
+		if ctx, err := LoadOps(root); err == nil {
+			ctx.PlannerTurnOver(slug)
+		}
 	}
 }

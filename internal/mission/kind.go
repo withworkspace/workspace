@@ -73,6 +73,12 @@ const (
 	// question asked or answered). A kind whose phases rest where the
 	// mission's record puts them looks at where that is now.
 	StepMoved = "moved"
+	// StepRestarted: the workspace's daemon started again. What it was
+	// doing for the step when the one before it went is gone, but for
+	// what it runs again by itself (a step's checks, a pull request being
+	// written, the orchestrator's run): a kind in the middle of something
+	// that went with it says what follows.
+	StepRestarted = "restarted"
 	// StepSettled: what the step was in the middle of is over, and
 	// nothing more follows from it: it's where it rests.
 	StepSettled = "settled"

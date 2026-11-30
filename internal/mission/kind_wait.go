@@ -151,6 +151,14 @@ func (waitKind) On(c StepCtx, p StepPhase, e StepEvent) Next {
 			x.After = []Effect{{Kind: EffectNote, Text: e.Text, By: e.By}}
 		}
 		return Next{Exit: x}
+	case StepRestarted:
+		if p.Name == WaitConfirming {
+			// The look it waits on went with the daemon before this one:
+			// look again.
+			again := p
+			again.Yield, again.Since = busyYield(c.Now.Add(confirmWithin)), time.Time{}
+			return Next{Phase: &again, Effects: []Effect{{Kind: EffectLook}}}
+		}
 	case StepTick:
 		switch {
 		case p.Name == WaitWaiting && (e.Landed || !p.Since.IsZero() && e.Now.Sub(p.Since) >= StaleWait):

@@ -495,3 +495,39 @@ func TestHeldKind(t *testing.T) {
 		t.Errorf("once started it's %T", k)
 	}
 }
+
+// The daemon starting again: what went with the one before it is over,
+// and what it runs again is waited on still.
+func TestKinds_Restarted(t *testing.T) {
+	restarted := StepEvent{Kind: StepRestarted}
+	gone := crewAt(t, ended)
+	starting := crewPhase(CrewStepStarting, "", crewNow.Add(time.Minute))
+	if next := (crewKind{}).On(gone, starting, restarted); next.Phase == nil || next.Phase.Name != CrewStepIdle {
+		t.Errorf("starting its crew: %+v", next.Phase)
+	}
+	if next := (crewKind{}).On(crewAt(t, nil), starting, restarted); next.Phase == nil || next.Phase.Name != CrewStepWorking {
+		t.Errorf("starting its crew, who came up: %+v", next.Phase)
+	}
+	if next := (crewKind{}).On(gone, checking(), restarted); !next.Unhandled() {
+		t.Errorf("checking, which is run again: %+v", next)
+	}
+	if next := (crewKind{}).On(gone, crewPhase(CrewStepDeciding, "", crewNow.Add(time.Minute)), restarted); !next.Unhandled() {
+		t.Errorf("deciding, which is run again: %+v", next)
+	}
+
+	m, st := waitAt(t, waitOnYouCheck)
+	confirming := StepPhase{Name: WaitConfirming, Yield: busyYield(crewNow), Epoch: 2, By: "you", Text: "Done"}
+	next := waitKind{}.On(StepCtx{M: m, Step: st, Now: crewNow}, confirming, restarted)
+	if next.Phase == nil || next.Phase.Name != WaitConfirming || next.Phase.By != "you" || !slices.Equal(effectKinds(next.Effects), []string{EffectLook}) {
+		t.Errorf("a look begun as you marked a Wait done: %+v", next)
+	}
+	if next := (waitKind{}).On(StepCtx{M: m, Step: st, Now: crewNow}, StepPhase{Name: WaitToDo, Yield: doYou}, restarted); !next.Unhandled() {
+		t.Errorf("a Wait that's yours: %+v", next)
+	}
+
+	pm, pst := yoursAt(t, "Open Pull Request\n   - in: `api`")
+	next = prKind{}.On(StepCtx{M: pm, Step: pst, Now: crewNow}, prPhase(PRStepOpening, "", crewNow), restarted)
+	if next.Phase == nil || next.Phase.Name != PRStepOpening || !slices.Equal(effectKinds(next.Effects), []string{EffectOpenPR}) {
+		t.Errorf("opening a pull request: %+v", next)
+	}
+}

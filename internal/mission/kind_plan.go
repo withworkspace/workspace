@@ -23,7 +23,7 @@ import (
 //	a revision proposed              → proposed
 //	the planner couldn't be asked    → unwritten, and you're asked
 //	go on, or accepted               → passed, by you
-//	time, at planning too long       → unwritten (the turn was lost)
+//	the daemon restarts, at planning → unwritten (the turn went with it)
 type planKind struct{}
 
 // The phases of a Plan step.
@@ -33,8 +33,10 @@ const (
 	PlanUnwritten = "unwritten"
 )
 
-// plannerWithin is how long a turn of the planner's at its step may take
-// before it's taken as lost.
+// plannerWithin is how long a turn of the planner's at its step is
+// expected to take: past it, the phase is reported as overdue. Nothing
+// follows from that by itself: a turn ends when its run does, or goes
+// with the daemon that ran it.
 var plannerWithin = 30 * time.Minute
 
 func planPlanning(now time.Time) StepPhase {
@@ -91,8 +93,9 @@ func (planKind) On(c StepCtx, p StepPhase, e StepEvent) Next {
 		return Next{Exit: &StepExit{By: "planner", Why: e.Text, Plain: true}}
 	case StepAccepted:
 		return Next{Exit: &StepExit{By: e.By, Why: e.Text}}
-	case StepTick:
-		if p.Name == PlanPlanning && !p.Yield.Until.IsZero() && e.Now.After(p.Yield.Until) {
+	case StepRestarted:
+		// The planner's turn went with the daemon before this one.
+		if p.Name == PlanPlanning {
 			return Next{Phase: &unwritten}
 		}
 	case StepAnswered:

@@ -105,6 +105,30 @@ func (w *Workspace) moved(slug string) {
 // hooks, the daemon's sessions).
 func (w *Workspace) Moved(slug string) { w.moved(slug) }
 
+// Restarted tells the step each mission in play is at that the
+// workspace's daemon started again: what it was doing for the step when
+// the one before it went is gone, and each kind says what follows from
+// that (mission.StepRestarted). The daemon calls it once it's taken up
+// what the one before left (its jobs, its marks).
+func (w *Workspace) Restarted() {
+	missions, err := w.Missions.InPlay()
+	if err != nil {
+		return
+	}
+	for _, m := range missions {
+		if !Watched(m) || m.ToBrief() {
+			continue
+		}
+		w.tell(m.Slug, mission.StepEvent{Kind: mission.StepRestarted}, AsWS)
+	}
+}
+
+// PlannerTurnOver tells the step a mission is at that a turn of the
+// planner's is over, where what was to run it never did.
+func (w *Workspace) PlannerTurnOver(slug string) {
+	w.tell(slug, mission.StepEvent{Kind: mission.StepTurnEnded}, AsWS)
+}
+
 // crewStep is the step the mission is at, when it's one crew do (Work or
 // Verify) that's been started.
 func (w *Workspace) crewStep(slug string) (*mission.Mission, mission.StageState, bool) {

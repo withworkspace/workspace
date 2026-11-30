@@ -156,6 +156,14 @@ func (prKind) On(c StepCtx, p StepPhase, e StepEvent) Next {
 		return Next{Exit: &StepExit{By: e.By, Why: e.Text, Plain: true}}
 	case StepAccepted:
 		return Next{Exit: &StepExit{By: e.By, Why: e.Text}}
+	case StepRestarted:
+		if p.Name == PRStepOpening {
+			// Opening it went with the daemon before this one: open it
+			// again.
+			again := prPhase(PRStepOpening, "", c.Now)
+			return Next{Phase: &again, Effects: []Effect{{Kind: EffectOpenPR}}}
+		}
+		return to(p, prRests(c))
 	case StepTick:
 		if p.Yield.Until.IsZero() || !e.Now.After(p.Yield.Until) {
 			return Next{}

@@ -57,8 +57,9 @@ func TestPlanKind(t *testing.T) {
 		{name: "anything else is the orchestrator's", at: unwritten, e: StepEvent{Kind: StepAnswered, By: "you", Text: "Ask it again", Task: task},
 			effects: []string{EffectDecide, EffectAnswered, EffectWake}, said: "passed to the orchestrator; step 2 stays yours"},
 		{name: "accepted", at: unwritten, e: StepEvent{Kind: StepAccepted, By: "you", Text: "wrote them myself"}, by: "you", why: "wrote them myself"},
-		{name: "a turn within its time is waited for", at: planning, e: StepEvent{Kind: StepTick, Now: now.Add(time.Minute)}},
-		{name: "a turn past its time was lost", at: planning, e: StepEvent{Kind: StepTick, Now: now.Add(plannerWithin + time.Second)}, phase: PlanUnwritten, yield: YieldAsk},
+		{name: "time passing leaves a turn, however long", at: planning, e: StepEvent{Kind: StepTick, Now: now.Add(3 * plannerWithin)}},
+		{name: "a turn that went with the daemon is over", at: planning, e: StepEvent{Kind: StepRestarted}, phase: PlanUnwritten, yield: YieldAsk},
+		{name: "a daemon starting leaves what's yours", at: unwritten, e: StepEvent{Kind: StepRestarted}},
 	}
 	for _, tc := range cases {
 		next := planKind{}.On(c, tc.at, tc.e)
