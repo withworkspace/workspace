@@ -41,7 +41,11 @@ type Start struct {
 	Repo     string
 	Worktree string
 	Dir      string
-	Command  string
+	// Command is what's run: a recipe's with Args after it, quoted
+	// (WithArgs).
+	Command string
+	// Args are what a task's recipe was asked for with (Record.Args).
+	Args []string
 	// Recipe, Ready and Stop are the recipe it's started from, if it is.
 	Recipe, Ready, Stop string
 	Owner               Owner
@@ -85,10 +89,11 @@ func (s Store) Start(o Start, now time.Time) (Run, error) {
 	return r, err
 }
 
-// Ensure is the run of o's recipe in its worktree: the one running there
-// already, which is then o's owner's as well (Join), or one started now
-// (started). A recipe runs once in a worktree, whoever asks for it; a
-// command that's no recipe's is started as Start starts it.
+// Ensure is the run of o's recipe in its worktree with o's args: the one
+// running there already, which is then o's owner's as well (Join), or one
+// started now (started). A recipe runs once in a worktree for the same
+// args, whoever asks for it; a command that's no recipe's is started as
+// Start starts it.
 func (s Store) Ensure(o Start, now time.Time) (r Run, started bool, err error) {
 	if o.Recipe == "" {
 		r, err = s.Start(o, now)
@@ -96,7 +101,7 @@ func (s Store) Ensure(o Start, now time.Time) (r Run, started bool, err error) {
 	}
 	if list, err := s.List(); err == nil {
 		for _, old := range list {
-			if old.State == Running && old.Repo == o.Repo && old.Worktree == o.Worktree && old.Recipe == o.Recipe {
+			if old.State == Running && old.Repo == o.Repo && old.Worktree == o.Worktree && old.Recipe == o.Recipe && SameArgs(old.Args, o.Args) {
 				r, err = s.Join(old, o.Owner, o.TTL, now)
 				return r, false, err
 			}
@@ -191,9 +196,9 @@ func (s Store) start(o Start, now time.Time, single bool) (Run, bool, error) {
 	if want == "" {
 		want = NameFor(o.Command)
 	}
-	recipe := ""
+	recipe, recipeArgs := "", []string(nil)
 	if single {
-		recipe = o.Recipe
+		recipe, recipeArgs = o.Recipe, o.Args
 	}
 	task := o.Type == Task
 	for _, rp := range o.Reports {
@@ -201,7 +206,7 @@ func (s Store) start(o Start, now time.Time, single bool) (Run, bool, error) {
 			return Run{}, false, err
 		}
 	}
-	name, dir, n, running, err := s.claim(o.Repo, o.Worktree, want, recipe, task)
+	name, dir, n, running, err := s.claim(o.Repo, o.Worktree, want, recipe, recipeArgs, task)
 	if err != nil {
 		return Run{}, false, err
 	}
@@ -281,7 +286,7 @@ func (s Store) start(o Start, now time.Time, single bool) (Run, bool, error) {
 	}
 	rec := Record{
 		Version: Version, Name: name, Repo: o.Repo, Worktree: o.Worktree, Dir: o.Dir,
-		Command: command, Recipe: o.Recipe, Ready: o.Ready, Stop: o.Stop,
+		Command: command, Args: o.Args, Recipe: o.Recipe, Ready: o.Ready, Stop: o.Stop,
 		Port: port, PID: pid, Began: began, Owner: o.Owner, Needs: o.Needs,
 		Created: now.UTC().Truncate(time.Second), By: o.By,
 		Commit: o.Commit, Dirty: o.Dirty, Check: o.Check, Chain: o.Chain,

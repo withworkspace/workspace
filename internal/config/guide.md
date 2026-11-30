@@ -209,6 +209,7 @@ A repo only in ws.local.toml is the user's own and isn't in a teammate's workspa
 - `run.task.<name>.outputs`: the files it writes that a reuse puts back.
 - `run.task.<name>.env`: the variables it reads, which count as inputs.
 - `run.task.<name>.after`: tasks of the same worktree run, or reused, before it.
+- `run.task.<name>.args`: what a run given args after `--` is (`ws run test -- -run X`): `fresh` (unset) always runs it and keeps no pass; `cached` keys it with its args and keeps it, for a task with inputs.
 - `run.task.<name>.reports.<name>.path`: a file its command writes that's kept with its result (`cover.out`, `junit/*.xml`).
 - `run.task.<name>.reports.<name>.format`: what that file is written in (`lcov`, `gocover`, `junit`), for a plugin to show.
 - `run.task.<name>.needs.<name>.run`: as a service's, and ended once the task has.

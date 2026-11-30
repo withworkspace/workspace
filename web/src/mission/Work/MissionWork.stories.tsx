@@ -1,5 +1,6 @@
 import type { Meta, StoryObj } from "@storybook/react-vite";
 import { useState } from "react";
+import { RunArgs } from "../../runs/RunArgs";
 import { RunCame } from "../../runs/RunCame";
 import { RunEnds } from "../../runs/RunEnds";
 import { RunLink } from "../../runs/RunLink";
@@ -245,6 +246,13 @@ function Capsule() {
             <RunName to="/">test</RunName>
             <RunCame result="passed">
               Passed in 12s<Text dim>, 2 minutes ago</Text>
+            </RunCame>
+          </MissionWorkRun>
+          <MissionWorkRun mark={<RunMark task="passed" />} under={<RunEnds>At 3f9c2ab</RunEnds>}>
+            <RunName to="/">test</RunName>
+            <RunArgs args={["-run", "TestCache", "./internal/cache/..."]} />
+            <RunCame result="passed">
+              Passed in 2s<Text dim>, a minute ago</Text>
             </RunCame>
           </MissionWorkRun>
           <MissionWorkRun mark={<RunMark task="failed" />} under={<RunEnds>At 3f9c2ab</RunEnds>}>

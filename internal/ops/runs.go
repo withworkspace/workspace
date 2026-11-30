@@ -107,8 +107,10 @@ func (w *Workspace) runCapsule(slug, repo, capsule string) (string, error) {
 // A task isn't waited for, and isn't the lookers': it's the mission's,
 // and runs to its end whether or not anyone stays to watch.
 //
-// fresh runs a cached task even where a pass with its inputs is kept.
-func (w *Workspace) RunRecipe(slug, repo, capsule, recipe string, fresh bool, by Actor) (runs.Run, error) {
+// args go after a task's command (RunAsk.Args), as Run again and Run
+// fresh give a run's own back; fresh runs a cached task even where a
+// pass with its inputs is kept.
+func (w *Workspace) RunRecipe(slug, repo, capsule, recipe string, args []string, fresh bool, by Actor) (runs.Run, error) {
 	dir, err := w.runCapsule(slug, repo, capsule)
 	if err != nil {
 		return runs.Run{}, err
@@ -120,7 +122,7 @@ func (w *Workspace) RunRecipe(slug, repo, capsule, recipe string, fresh bool, by
 	return w.runUp(RunAsk{
 		Repo: repo, Worktree: capsule, Dir: dir, Recipe: recipe,
 		Owner: owner,
-		TTL:   runs.DefaultTTL, By: by.By(), Mission: slug, Wait: RunUpWait, Fresh: fresh,
+		TTL:   runs.DefaultTTL, By: by.By(), Mission: slug, Wait: RunUpWait, Fresh: fresh, Args: args,
 	})
 }
 
@@ -286,9 +288,8 @@ func (w *Workspace) RunsIn(repo, name string) (WorktreeRuns, error) {
 //
 // A task isn't the lookers': it runs to its end whether or not the page
 // stays open (or is stopped at its timeout), as one run from a mission's
-// page does. fresh runs a cached task even where a pass with its inputs
-// is kept.
-func (w *Workspace) RunIn(repo, name, recipe string, fresh bool, by Actor) (runs.Run, error) {
+// page does. args and fresh are as RunRecipe's.
+func (w *Workspace) RunIn(repo, name, recipe string, args []string, fresh bool, by Actor) (runs.Run, error) {
 	dir, err := w.worktreeOf(repo, name)
 	if err != nil {
 		return runs.Run{}, err
@@ -300,7 +301,7 @@ func (w *Workspace) RunIn(repo, name, recipe string, fresh bool, by Actor) (runs
 	return w.runUp(RunAsk{
 		Repo: repo, Worktree: name, Dir: dir, Recipe: recipe,
 		Owner: owner,
-		TTL:   runs.DefaultTTL, By: by.By(), Wait: RunUpWait, Fresh: fresh,
+		TTL:   runs.DefaultTTL, By: by.By(), Wait: RunUpWait, Fresh: fresh, Args: args,
 	})
 }
 

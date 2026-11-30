@@ -168,7 +168,7 @@ func (w *Workspace) PointRun(recipe, need, worktree string, by Actor, wait time.
 	}
 	p.At = worktree
 	out := Pointed{Pointer: p}
-	old, ok := w.runningRecipe("", "", recipe)
+	old, ok := w.runningRecipe("", "", recipe, nil)
 	if !ok {
 		return out, nil
 	}

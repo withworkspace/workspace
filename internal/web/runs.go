@@ -27,6 +27,9 @@ type RunStart struct {
 	Repo    string `json:"repo"`
 	Capsule string `json:"capsule"`
 	Recipe  string `json:"recipe"`
+	// Args go after a task's command (ws run test -- <args>): Run again
+	// and Run fresh give the run's own, so it's asked for as it was.
+	Args []string `json:"args,omitempty"`
 	// Fresh runs a cached task even where a pass with its inputs is kept.
 	Fresh bool `json:"fresh,omitempty"`
 }
@@ -79,7 +82,7 @@ func (s *Server) startRun(w http.ResponseWriter, r *http.Request) {
 		jsonError(w, http.StatusBadRequest, "missing capsule (repo and name) or recipe")
 		return
 	}
-	run, err := s.App.RunRecipe(r.PathValue("slug"), b.Repo, b.Capsule, b.Recipe, b.Fresh, ops.AsYou)
+	run, err := s.App.RunRecipe(r.PathValue("slug"), b.Repo, b.Capsule, b.Recipe, b.Args, b.Fresh, ops.AsYou)
 	if err != nil {
 		writeError(w, err, http.StatusInternalServerError)
 		return
@@ -213,8 +216,9 @@ func RecipeInfoOf(rc ops.Recipe) RecipeInfo {
 // to run there.
 type RunInWorktree struct {
 	Recipe string `json:"recipe"`
-	// Fresh runs a cached task even where a pass with its inputs is kept.
-	Fresh bool `json:"fresh,omitempty"`
+	// Args and Fresh are as RunStart's.
+	Args  []string `json:"args,omitempty"`
+	Fresh bool     `json:"fresh,omitempty"`
 }
 
 func (s *Server) worktreeRuns(w http.ResponseWriter, r *http.Request) {
@@ -252,7 +256,7 @@ func (s *Server) runInWorktree(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	repo, name := r.PathValue("repo"), r.PathValue("name")
-	run, err := s.App.RunIn(repo, name, b.Recipe, b.Fresh, ops.AsYou)
+	run, err := s.App.RunIn(repo, name, b.Recipe, b.Args, b.Fresh, ops.AsYou)
 	if err != nil {
 		writeError(w, err, http.StatusInternalServerError)
 		return

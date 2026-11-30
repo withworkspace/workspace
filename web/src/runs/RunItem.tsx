@@ -5,6 +5,7 @@ import { cx } from "../ui/cx";
 import { Row, RowLine, RowMain, RowMeta, RowSub, RowTitle, rowLinkClass, rowStatusClass } from "../ui/Rows";
 import { Status, type StatusInfo } from "../ui/Status";
 import { Time } from "../ui/Time";
+import { RunArgs } from "./RunArgs";
 import { came, runStatus, type ServiceRow, startedBy } from "./runRows";
 import css from "./RunItem.module.css";
 import { Text, textClass } from "../ui/Text";
@@ -35,7 +36,8 @@ export function ServiceItem({ s, to, picked }: { s: ServiceRow; to: To; picked: 
   );
 }
 
-// TaskItem is one run of a task: what it came to, who ran it, and when.
+// TaskItem is one run of a task: the args it was asked for with, what it
+// came to, who ran it, and when.
 export function TaskItem({ r, title, to, picked }: { r: RunDetail; title?: string; to: To; picked: boolean }) {
   const live = r.state === "running";
   return (
@@ -47,13 +49,36 @@ export function TaskItem({ r, title, to, picked }: { r: RunDetail; title?: strin
       title={title || r.name}
       name={title && title !== r.name ? r.name : undefined}
       n={r.n}
+      args={r.args}
       sub={`${came(r)} · ${startedBy(r)}`}
       when={live ? r.started : (r.ended ?? r.started)}
     />
   );
 }
 
-function Item({ to, picked, over, status, title, name, n, sub, when }: { to: To; picked: boolean; over: boolean; status: StatusInfo; title: string; name?: string; n?: number; sub: ReactNode; when?: string }) {
+function Item({
+  to,
+  picked,
+  over,
+  status,
+  title,
+  name,
+  n,
+  args,
+  sub,
+  when,
+}: {
+  to: To;
+  picked: boolean;
+  over: boolean;
+  status: StatusInfo;
+  title: string;
+  name?: string;
+  n?: number;
+  args?: string[];
+  sub: ReactNode;
+  when?: string;
+}) {
   return (
     <Row picked={picked} className={cx(over && css.over)}>
       <Link to={to} replace className={rowLinkClass(css.link)} aria-current={picked ? "true" : undefined}>
@@ -63,6 +88,7 @@ function Item({ to, picked, over, status, title, name, n, sub, when }: { to: To;
             <RowTitle className={cx(!name && textClass("mono"), css.title)}>{title}</RowTitle>
             {name && <Text mono className={css.aside}>{name}</Text>}
             {!!n && <span className={css.aside}>#{n}</span>}
+            <RunArgs args={args} />
           </RowLine>
           <RowSub className={css.sub}>{sub}</RowSub>
         </RowMain>

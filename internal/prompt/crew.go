@@ -279,7 +279,7 @@ func runRules(recipes []Recipe) string {
 			}
 			s.WriteString(line + "\n")
 		}
-		s.WriteString("  A task ends by itself: `ws run <task>` prints what it prints and exits as it did, and ws keeps what it came to (all it printed, the commit, the reports it wrote) for whoever checks your work. A service is left running: `ws run <service>` starts it, waits until it's up, and prints where it's reached.\n")
+		s.WriteString("  A task ends by itself: `ws run <task>` prints what it prints and exits as it did, and ws keeps what it came to (all it printed, the commit, the reports it wrote) for whoever checks your work. To run part of one (a test, a package), give it args after `--`, which ws puts after its command (`ws run <task> -- -run TestFoo`), rather than running its command yourself. A service is left running: `ws run <service>` starts it, waits until it's up, and prints where it's reached.\n")
 	}
 	s.WriteString("- When your work needs something left running (a dev server to look at, a stack to test against), start it with `ws run`, never in the background or with `&`: ")
 	if len(recipes) > 0 {

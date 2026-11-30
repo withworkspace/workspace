@@ -1,6 +1,7 @@
 import { useState } from "react";
-import { type CapsuleDetail, type RunDetail, runRecipe, stopRun } from "../../api";
+import { type CapsuleDetail, type RecipeAsk, type RunDetail, runRecipe, stopRun } from "../../api";
 import type { Reload } from "../../load";
+import { againOf, askedAs } from "../../runs/runRows";
 import { Button } from "../../ui/Button";
 import { Icon } from "../../ui/Icon";
 import { Spinner } from "../../ui/Spinner";
@@ -23,15 +24,17 @@ import { WorkRunLine } from "./WorkRunLine";
 export function WorkRuns({ slug, c, open, reload }: { slug: string; c: CapsuleDetail; open: boolean; reload: Reload }) {
   const [busy, setBusy] = useState("");
   const runs = c.runs ?? [];
-  const running = new Set(runs.filter((r) => r.state === "running").map((r) => r.recipe ?? r.name));
+  // A recipe's Run is for it with no args: one running with args is a
+  // run of its own beside it.
+  const running = new Set(runs.filter((r) => r.state === "running").map((r) => askedAs(r.recipe ?? r.name, r.args)));
   const recipes = open && c.exists ? (c.recipes ?? []).filter((n) => !running.has(n)) : [];
   const tasks = new Set(c.tasks ?? []);
   // A task's end reaches the page by its mission's topic (its stamp has
   // its capsules' runs): nothing asks after it.
   if (!runs.length && !recipes.length) return null;
-  const start = (recipe: string, fresh?: boolean, busyAs = recipe) => {
+  const start = (recipe: string, ask?: RecipeAsk, busyAs = recipe) => {
     setBusy(busyAs);
-    runRecipe(slug, c.repo, c.name, recipe, fresh)
+    runRecipe(slug, c.repo, c.name, recipe, ask)
       .then((r) => {
         if (r.type !== "task") toast(r.up ? `${r.name} is up on ${r.port}` : `${r.name} starting on ${r.port}`, { tone: "done" });
         return reload();
@@ -57,7 +60,7 @@ export function WorkRuns({ slug, c, open, reload }: { slug: string; c: CapsuleDe
               r={r}
               busy={busy === r.ref}
               stop={() => stop(r)}
-              fresh={r.reused && r.recipe ? () => start(r.recipe!, true, r.ref) : undefined}
+              fresh={r.reused && r.recipe ? () => start(r.recipe!, againOf(r, true), r.ref) : undefined}
             />
           ))}
         </MissionWorkRuns>

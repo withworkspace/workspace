@@ -38,7 +38,7 @@ func newRunCmd() *cobra.Command {
 	var task, fresh bool
 	var timeout time.Duration
 	cmd := &cobra.Command{
-		Use:   "run [flags] [<recipe> | -- <command>]",
+		Use:   "run [flags] [<recipe> [-- <args>] | -- <command>]",
 		Short: "Run a dev server on a free port, ended for you when its owner goes, or a task (tests, lint) kept for what it came to",
 		Long: `ws run starts a command where you stand (a capsule, .ground or .silo) on a
 free port, and ends it for you: when its owner goes, or when its time is
@@ -64,6 +64,15 @@ stop, run where it ran once it's ended). ws run alone lists them:
 A recipe runs once in a worktree: asked for where it's running already,
 ws run gives you that run, and it's then yours as well as whoever
 started it, ended only once all of you have gone.
+
+A task's recipe takes args after --, put after its command, each quoted
+for the shell (as just and npm run do):
+
+  ws run test -- -run TestFoo ./internal/ops/
+
+A run with args is another run: asked for while one with other args (or
+none) is running, it's started beside it (test-2), not joined. What it's
+run after is run without them. A service takes none.
 
 A recipe can say what it needs running first, and how it's told where:
 
@@ -130,6 +139,11 @@ a reuse won't put those back. Only a pass is kept, and only a task that
 needs no running services is cached. --fresh runs it anyway, and keeps
 this run in place of the pass; ws run cache lists what's kept.
 
+Its inputs can't see what args point at (-- --config other.json), so a
+run of it with args is always run, and its pass isn't kept, unless its
+recipe says args = "cached": it's then keyed with its args, and kept, as
+one with none is. A pass with args is never a check's pass.
+
 A task can be run after others of the same worktree:
 
   [run.task.coverage]
@@ -183,11 +197,23 @@ isn't the daemon's child, so restarting ws leaves it running.`,
 			if len(args) == 0 {
 				return listRecipes(here, recipes)
 			}
-			if _, ok := recipes[args[0]]; !ok && len(args) == 1 && cmd.ArgsLenAtDash() < 0 && typelessRecipe(w, here, args[0]) {
+			// ws run test, or ws run test -- <args>: a recipe, with args
+			// for its command. ws run -- test is a command. Flags end at
+			// the first word that isn't one, so a -- after it is one of
+			// the words: it's read here.
+			atDash := cmd.ArgsLenAtDash()
+			if atDash < 0 && len(args) >= 2 && args[1] == "--" {
+				args, atDash = slices.Delete(slices.Clone(args), 1, 2), 1
+			}
+			asRecipe := len(args) == 1 && atDash < 0 || atDash == 1
+			if _, ok := recipes[args[0]]; !ok && asRecipe && typelessRecipe(w, here, args[0]) {
 				return fmt.Errorf("[run.%s] in %s isn't read: a recipe is a service or a task, and is written as one, [run.service.%s] or [run.task.%s]", args[0], recipeFileOf(here), args[0], args[0])
 			}
-			if err := wordsAfterRecipe(recipes, args, cmd.ArgsLenAtDash()); err != nil {
+			if err := wordsAfterRecipe(recipes, args, atDash); err != nil {
 				return err
+			}
+			if _, ok := recipes[args[0]]; !ok && atDash == 1 {
+				return fmt.Errorf("%s is no recipe in %s (ws run lists them): args after -- are a recipe's, and a command goes after -- alone (ws run -- %s)", args[0], recipeFileOf(here), commandOf(args))
 			}
 			ask := ops.RunAsk{Command: commandOf(args)}
 			if task {
@@ -196,14 +222,17 @@ isn't the daemon's child, so restarting ws leaves it running.`,
 			// forHere is where its owner is asked after: where it runs,
 			// which for a silo's recipe is the silo.
 			forHere := here
-			if recipe, ok := recipes[args[0]]; ok && len(args) == 1 && cmd.ArgsLenAtDash() < 0 {
+			if recipe, ok := recipes[args[0]]; ok && asRecipe {
 				if strings.TrimSpace(recipe.Command) == "" {
 					return fmt.Errorf("%s in %s has no command", recipe.Table(args[0]), recipeFileOf(here))
 				}
 				if task {
 					return fmt.Errorf("--task is for a command: %s is a recipe, which is a %s by where it's written (%s)", args[0], recipe.Type, recipe.Table(args[0]))
 				}
-				ask = ops.RunAsk{Recipe: args[0], Fresh: fresh}
+				ask = ops.RunAsk{Recipe: args[0], Args: args[1:], Fresh: fresh}
+				if len(ask.Args) == 0 {
+					ask.Args = nil
+				}
 				if fresh && !recipe.Cached() {
 					return fmt.Errorf("--fresh runs a cached task when a pass is kept: %s names no inputs, so it's always run", args[0])
 				}
@@ -295,7 +324,11 @@ isn't the daemon's child, so restarting ws leaves it running.`,
 				limit := time.Duration(0) // until it ends
 				if cmd.Flags().Changed("wait") {
 					if limit = wait; wait == 0 {
-						fmt.Fprintf(os.Stdout, "name   %s\nlog    %s\n\nws run show %s says what it came to.\n", run.NRef(), run.LogPath(), run.Ref())
+						fmt.Fprintf(os.Stdout, "name   %s\n", run.NRef())
+						if len(run.Args) > 0 {
+							fmt.Fprintf(os.Stdout, "args   %s\n", runs.ArgsSaid(run.Args))
+						}
+						fmt.Fprintf(os.Stdout, "log    %s\n\nws run show %s says what it came to.\n", run.LogPath(), run.Ref())
 						return nil
 					}
 				}
@@ -388,16 +421,17 @@ func followTask(store runs.Store, run runs.Run, limit time.Duration) error {
 		fmt.Fprintf(os.Stderr, "\n%s is still running after %s: ws run logs -f %s follows it, and ws run show %s says what it came to.\n", run.NRef(), limit, run.Ref(), run.Ref())
 		return nil
 	}
+	with := withArgs(e.run)
 	switch {
 	case e.run.Reused != nil:
-		fmt.Fprintf(os.Stderr, "\n%s passed: %s. --fresh runs it.\n", e.run.NRef(), ops.ReusedSaid(e.run))
+		fmt.Fprintf(os.Stderr, "\n%s passed%s: %s. --fresh runs it.\n", e.run.NRef(), with, ops.ReusedSaid(e.run))
 		if len(e.run.AfterRan) > 0 {
 			fmt.Fprintf(os.Stderr, "What it's run after was asked for too, to put its outputs back: %s.\n", strings.Join(e.run.AfterRan, ", "))
 		}
 	case e.run.Result() == "stopped" && e.run.Why != "":
-		fmt.Fprintf(os.Stderr, "\n%s stopped%s: %s.\n", e.run.NRef(), tookSaid(e.run), e.run.Why)
+		fmt.Fprintf(os.Stderr, "\n%s stopped%s%s: %s.\n", e.run.NRef(), tookSaid(e.run), with, e.run.Why)
 	default:
-		fmt.Fprintf(os.Stderr, "\n%s %s%s.\n", e.run.NRef(), e.run.Result(), tookSaid(e.run))
+		fmt.Fprintf(os.Stderr, "\n%s %s%s%s.\n", e.run.NRef(), e.run.Result(), tookSaid(e.run), with)
 	}
 	if files := reportsKept(e.run); len(files) > 0 {
 		fmt.Fprintf(os.Stderr, "Kept with it: %s.\n", strings.Join(files, ", "))
@@ -417,6 +451,25 @@ func followTask(store runs.Store, run runs.Run, limit time.Duration) error {
 		return &ExitCodeError{Code: e.run.Status}
 	}
 	return &ExitCodeError{Code: 1}
+}
+
+// withArgs is the args a task's run was asked for with, to follow what
+// it came to: ", with args -run TestFoo", each quoted as it's run.
+func withArgs(r runs.Run) string {
+	if len(r.Args) == 0 {
+		return ""
+	}
+	return ", with args " + runs.ArgsSaid(r.Args)
+}
+
+// nameWithArgs is a task's run by its name, and how it was asked for
+// after it where it was given args (test#4 -- -run TestFoo): the words
+// that would ask for it again.
+func nameWithArgs(r runs.Run) string {
+	if len(r.Args) == 0 {
+		return r.NRef()
+	}
+	return r.NRef() + " -- " + runs.ArgsSaid(r.Args)
 }
 
 // tookSaid is how long an ended run took, to follow what it came to: " in
@@ -454,7 +507,8 @@ func reportsKept(r runs.Run) []string {
 // wordsAfterRecipe refuses words after a recipe's name with no -- before
 // them: ws run build --fresh would otherwise be the command "build
 // --fresh", a service, which takes build's name and loses its results.
-// Flags go before the recipe; a command of that name goes after --.
+// Flags go before the recipe, args for its command after -- (ws run build
+// -- --fresh), and a command of that name after -- alone.
 func wordsAfterRecipe(recipes map[string]config.RunRecipe, args []string, atDash int) error {
 	if len(args) < 2 || atDash >= 0 {
 		return nil
@@ -462,7 +516,7 @@ func wordsAfterRecipe(recipes map[string]config.RunRecipe, args []string, atDash
 	if _, ok := recipes[args[0]]; !ok {
 		return nil
 	}
-	return fmt.Errorf("%s is a recipe, and nothing goes after its name: flags go before it (ws run %s %s), and a command of that name after -- (ws run -- %s)", args[0], strings.Join(args[1:], " "), args[0], strings.Join(args, " "))
+	return fmt.Errorf("%s is a recipe, and what goes after its name goes after --: flags go before it (ws run %s %s), args for its command after -- (ws run %s -- %s), and a command of that name after -- alone (ws run -- %s)", args[0], strings.Join(args[1:], " "), args[0], args[0], strings.Join(args[1:], " "), strings.Join(args, " "))
 }
 
 // withOf is --with's pairs, by need: api=ground, api=https://staging….
@@ -829,7 +883,7 @@ func newRunLsCmd() *cobra.Command {
 					if r.State != runs.Running {
 						state = fmt.Sprintf("%s%s, %s", r.Result(), tookSaid(r), r.Ended.Local().Format("15:04"))
 					}
-					fmt.Fprintf(tw, "%s\t-\t%s\t%s\t-\n", r.NRef(), state, ends)
+					fmt.Fprintf(tw, "%s\t-\t%s\t%s\t-\n", nameWithArgs(r), state, ends)
 					continue
 				}
 				fmt.Fprintf(tw, "%s\t%d\t%s\t%s\t%s\n", r.Ref(), r.Port, state, ends, router.RunAddress(root, r))
@@ -865,7 +919,10 @@ type runJSON struct {
 	KeepFailed string       `json:"keep_failed,omitempty"`
 	Undeclared []string     `json:"undeclared,omitempty"`
 	// After are the runs of the tasks it was run after, by their numbers.
-	After   []string   `json:"after,omitempty"`
+	After []string `json:"after,omitempty"`
+	// Args are what a task's recipe was asked for with after --: Command
+	// has them at its end, quoted.
+	Args    []string   `json:"args,omitempty"`
 	Repo    string     `json:"repo"`
 	Where   string     `json:"where"`
 	Dir     string     `json:"dir"`
@@ -899,7 +956,7 @@ type reportJSON struct {
 func runJSONOf(root string, r runs.Run, now time.Time) runJSON {
 	j := runJSON{
 		Ref: r.Ref(), Name: r.Name, Type: string(runs.Service), Repo: r.Repo, Where: runs.Label(r.Worktree), Dir: r.Dir,
-		Command: r.Command, Port: r.Port, Link: router.RunAddress(root, r), Local: r.Link(), State: string(r.State),
+		Command: r.Command, Args: r.Args, Port: r.Port, Link: router.RunAddress(root, r), Local: r.Link(), State: string(r.State),
 		Owner: r.Owner, Also: r.Also, Needs: r.Needs, NeededBy: r.NeededBy, By: r.By, Log: r.LogPath(),
 	}
 	if r.IsTask() {
@@ -984,7 +1041,11 @@ task, while it's kept.`,
 				}
 				return nil
 			}
-			fmt.Fprintf(out, "name     %s\ntype     task\nresult   %s%s\n", r.NRef(), r.Result(), tookSaid(r))
+			fmt.Fprintf(out, "name     %s\ntype     task\n", r.NRef())
+			if len(r.Args) > 0 {
+				fmt.Fprintf(out, "args     %s\n", runs.ArgsSaid(r.Args))
+			}
+			fmt.Fprintf(out, "result   %s%s\n", r.Result(), tookSaid(r))
 			if r.Why != "" {
 				fmt.Fprintf(out, "why      %s\n", r.Why)
 			}
@@ -1042,6 +1103,9 @@ task, while it's kept.`,
 					at := p.Commit
 					if len(at) > 12 {
 						at = at[:12]
+					}
+					if len(p.Args) > 0 {
+						at += "\t-- " + runs.ArgsSaid(p.Args)
 					}
 					fmt.Fprintf(tw, "  #%d\t%s%s\t%s\t%s\n", p.N, p.Result(), tookSaid(p), p.Ended.Local().Format("2 Jan 15:04"), at)
 				}

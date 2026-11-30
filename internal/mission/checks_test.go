@@ -138,3 +138,31 @@ func TestRecipeOf(t *testing.T) {
 		}
 	}
 }
+
+// A command that's `ws run <recipe> -- <args>` asks for the recipe with
+// its args, each a word as the shell reads it; args the shell would do
+// more with are a command like any other.
+func TestRecipeArgsOf(t *testing.T) {
+	for _, c := range []struct {
+		cmd    string
+		recipe string
+		args   []string
+	}{
+		{"ws run test", "test", nil},
+		{"ws run test --", "test", nil},
+		{"ws run test -- -run TestFoo ./internal/ops/", "test", []string{"-run", "TestFoo", "./internal/ops/"}},
+		{`ws run test -- -run 'Foo|Bar' "two words" it\'s ''`, "test", []string{"-run", "Foo|Bar", "two words", "it's", ""}},
+		{`ws run test -- "say \"hi\"" a"b"'c'`, "test", []string{`say "hi"`, "abc"}},
+		{"ws run test -- -run X | tee out", "", nil},
+		{"ws run test -- $HOME", "", nil},
+		{`ws run test -- "$HOME"`, "", nil},
+		{"ws run test -- 'open", "", nil},
+		{"ws run test -run X", "", nil},
+		{"go test ./...", "", nil},
+	} {
+		recipe, args, ok := RecipeArgsOf(c.cmd)
+		if recipe != c.recipe || ok != (c.recipe != "") || strings.Join(args, "\x00") != strings.Join(c.args, "\x00") || len(args) != len(c.args) {
+			t.Errorf("RecipeArgsOf(%q) = %q %q %v, want %q %q", c.cmd, recipe, args, ok, c.recipe, c.args)
+		}
+	}
+}

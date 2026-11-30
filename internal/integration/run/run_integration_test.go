@@ -169,6 +169,62 @@ stop = "echo stopped $PORT > stopped.txt"
 	}
 }
 
+// A task's recipe takes args after --, put after its command as words;
+// a service takes none, and a name that's no recipe's takes none either.
+func TestRun_ATaskTakesArgsAfterDashes(t *testing.T) {
+	w, dir := runsWorkspace(t)
+	os.WriteFile(filepath.Join(dir, "ws.repo.toml"), []byte(`
+[run.task.say]
+command = "printf '<%s>'"
+
+[run.service.web]
+command = "sleep 300"
+`), 0o644)
+	res := testutil.RunCommand(t, w.Root, nil, "run", "--for", "none", "say", "--", "-run", "two words", `it's "so"`)
+	if res.Err != nil || !strings.Contains(res.Stdout, `<-run><two words><it's "so">`) {
+		t.Fatalf("ws run say -- …: %v\n%s%s", res.Err, res.Stdout, res.Stderr)
+	}
+	// The line it ends with says them, quoted as they're run, and so do
+	// ws run ls, ws run show and its JSON.
+	said := `-run 'two words' 'it'\''s "so"'`
+	if !strings.Contains(res.Stderr, "say.feat.api#1 passed") || !strings.Contains(res.Stderr, ", with args "+said+".") {
+		t.Errorf("the run line: %s", res.Stderr)
+	}
+	if res := testutil.RunCommand(t, w.Root, nil, "run", "ls"); !strings.Contains(res.Stdout, "say.feat.api#1 -- "+said) {
+		t.Errorf("ws run ls: %s%s", res.Stdout, res.Stderr)
+	}
+	if res := testutil.RunCommand(t, w.Root, nil, "run", "show", "say"); !strings.Contains(res.Stdout, "args     "+said+"\n") {
+		t.Errorf("ws run show say: %s%s", res.Stdout, res.Stderr)
+	}
+	if res := testutil.RunCommand(t, w.Root, nil, "run", "show", "--json", "say"); !strings.Contains(res.Stdout, `"args": [`) || !strings.Contains(res.Stdout, `"two words"`) {
+		t.Errorf("ws run show --json say: %s%s", res.Stdout, res.Stderr)
+	}
+	if res := testutil.RunCommand(t, w.Root, nil, "run", "--for", "none", "say", "--"); res.Err != nil || !strings.Contains(res.Stdout, "<>") {
+		t.Errorf("ws run say --, with no args: %v\n%s%s", res.Err, res.Stdout, res.Stderr)
+	}
+	// Run again without, the run with args is behind it, said with them.
+	if res := testutil.RunCommand(t, w.Root, nil, "run", "show", "say"); strings.Contains(res.Stdout, "args     ") || !strings.Contains(res.Stdout, "#1  ") || !strings.Contains(res.Stdout, "-- "+said) {
+		t.Errorf("ws run show say, run again without args: %s%s", res.Stdout, res.Stderr)
+	}
+	res = testutil.RunCommand(t, w.Root, nil, "run", "--wait", "0", "web", "--", "--verbose")
+	if res.Err == nil || !strings.Contains(res.Err.Error(), "web is a service, and services take no args") {
+		t.Errorf("ws run web -- --verbose: %v\n%s%s", res.Err, res.Stdout, res.Stderr)
+	}
+	res = testutil.RunCommand(t, w.Root, nil, "run", "--wait", "0", "sya", "--", "-v")
+	if res.Err == nil || !strings.Contains(res.Err.Error(), "sya is no recipe in ws.repo.toml") || !strings.Contains(res.Err.Error(), "ws run -- sya -v") {
+		t.Errorf("ws run sya -- -v: %v\n%s%s", res.Err, res.Stdout, res.Stderr)
+	}
+	res = testutil.RunCommand(t, w.Root, nil, "run", "say", "-v")
+	if res.Err == nil || !strings.Contains(res.Err.Error(), "args for its command after -- (ws run say -- -v)") {
+		t.Errorf("ws run say -v: %v", res.Err)
+	}
+	for _, r := range lsJSON(t, w) {
+		if r["name"] == "web" {
+			t.Errorf("web was started: %v", r)
+		}
+	}
+}
+
 func TestRun_CrewsRunIsTheirStepsUntilItPasses(t *testing.T) {
 	w, _ := runsWorkspace(t)
 	missions := mission.Store{Root: w.Root}

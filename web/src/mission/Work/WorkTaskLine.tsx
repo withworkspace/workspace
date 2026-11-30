@@ -1,4 +1,5 @@
 import type { RunDetail } from "../../api";
+import { RunArgs } from "../../runs/RunArgs";
 import { RunCame } from "../../runs/RunCame";
 import { RunEnds } from "../../runs/RunEnds";
 import { RunMark } from "../../runs/RunMark";
@@ -12,8 +13,9 @@ import { MissionWorkRun } from "./MissionWorkRun";
 import { Text } from "../../ui/Text";
 
 // WorkTaskLine is a task in a capsule: what it came to, at which commit,
-// going to its run on the Runs page. One that was reused can be run
-// fresh, where fresh is given.
+// going to its run on the Runs page, with the args it was asked for with.
+// One that was reused can be run fresh, with the same args, where fresh
+// is given.
 export function WorkTaskLine({ r, busy, stop, fresh }: { r: RunDetail; busy: boolean; stop: () => void; fresh?: () => void }) {
   const live = r.state === "running";
   return (
@@ -50,6 +52,7 @@ export function WorkTaskLine({ r, busy, stop, fresh }: { r: RunDetail; busy: boo
       <RunName to={`/runs?show=${encodeURIComponent(r.nref ?? r.ref)}`} title={`${r.command}: output and reports`}>
         {r.name}
       </RunName>
+      <RunArgs args={r.args} />
       <RunCame result={r.result}>
         {came(r)}
         {!live && r.ended && (

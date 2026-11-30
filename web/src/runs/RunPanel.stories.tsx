@@ -4,6 +4,7 @@ import { Button } from "../ui/Button";
 import { Chip } from "../ui/Chip";
 import { Icon } from "../ui/Icon";
 import { Printed } from "../ui/Printed";
+import { RunArgs } from "./RunArgs";
 import { RunPanelBody, runPanelLogClass } from "./RunPanelBody";
 import { RunPanelAside, RunPanelCommand, RunPanelFact, RunPanelFacts, RunPanelReports } from "./RunPanelFacts";
 import { RunPanelFrame } from "./RunPanelFrame";
@@ -98,7 +99,7 @@ function Service({ up = true }: { up?: boolean }) {
   );
 }
 
-function Task({ passed = true }: { passed?: boolean }) {
+function Task({ passed = true, args }: { passed?: boolean; args?: string[] }) {
   return (
     <Column>
       <RunPanelFrame label={`test, ${passed ? "passed" : "failed"}`}>
@@ -137,8 +138,13 @@ function Task({ passed = true }: { passed?: boolean }) {
               </Chip>
             </RunPanelReports>
           </RunPanelFact>
+          {args && (
+            <RunPanelFact label="Args">
+              <RunArgs args={args} />
+            </RunPanelFact>
+          )}
           <RunPanelFact label="Command" wide>
-            <RunPanelCommand command="go test -coverprofile=cover.out ./..." />
+            <RunPanelCommand command={`go test -coverprofile=cover.out ./...${args ? ` ${args.join(" ")}` : ""}`} />
           </RunPanelFact>
         </RunPanelFacts>
         <RunPanelViews framed={false} shown="output" onChange={() => {}} controls="story-test" name="test" />
@@ -182,5 +188,6 @@ export const ServiceUp: StoryObj = { name: "Service, up", render: () => <Service
 export const ServiceStarting: StoryObj = { name: "Service, starting", render: () => <Service up={false} /> };
 export const TaskPassed: StoryObj = { name: "Task, passed", render: () => <Task /> };
 export const TaskFailed: StoryObj = { name: "Task, failed", render: () => <Task passed={false} /> };
+export const TaskWithArgs: StoryObj = { name: "Task, with args", render: () => <Task args={["-run", "TestGreet"]} /> };
 export const NotRunning: StoryObj = { name: "Not running", render: () => <Recipe /> };
 export const NotRunningInTab: StoryObj = { name: "Not running, in a tab of its own", render: () => <Recipe inTab /> };

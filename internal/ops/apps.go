@@ -205,7 +205,7 @@ func (w *Workspace) RestartAppAt(p AppPlace, name string, by Actor) (AppView, er
 	if _, err := w.AppAt(p, name); err != nil {
 		return AppView{}, err
 	}
-	old, ok := w.runningRecipe(p.Repo, p.Worktree, name)
+	old, ok := w.runningRecipe(p.Repo, p.Worktree, name, nil)
 	if !ok {
 		return w.OpenAppAt(p, name, by)
 	}
@@ -224,7 +224,7 @@ func (w *Workspace) StopAppAt(p AppPlace, name string) error {
 	if _, err := w.AppAt(p, name); err != nil {
 		return err
 	}
-	old, ok := w.runningRecipe(p.Repo, p.Worktree, name)
+	old, ok := w.runningRecipe(p.Repo, p.Worktree, name, nil)
 	if !ok {
 		return nil
 	}
