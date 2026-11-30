@@ -1,6 +1,10 @@
 package mission
 
-import "time"
+import (
+	"fmt"
+	"strings"
+	"time"
+)
 
 // Work and Verify, as a machine: the steps crew do. What starts their
 // crew, runs and judges their checks, wakes the orchestrator and sends
@@ -96,6 +100,41 @@ func (crewKind) On(c StepCtx, p StepPhase, e StepEvent) Next {
 		return Next{Exit: &StepExit{By: e.By, Why: e.Text, Plain: true}}
 	case StepAccepted:
 		return Next{Exit: &StepExit{By: e.By, Why: e.Text}}
+	case StepAnswered:
+		// Your answer to what ws asked of its checks (pass it, send it
+		// back) or its time (more, wrap up). Anything else isn't its to
+		// act on: it's a decision, for the orchestrator.
+		t := e.Task
+		if t == nil || t.Verb != TaskChecks && t.Verb != TaskTime {
+			return Next{}
+		}
+		is := func(answers ...string) bool {
+			for _, a := range answers {
+				if strings.EqualFold(e.Text, a) {
+					return true
+				}
+			}
+			return false
+		}
+		answered := func(keep bool) Effect {
+			return Effect{Kind: EffectAnswered, Task: t.N, Text: e.Text, By: e.By, Keep: keep}
+		}
+		acted := Effect{Kind: EffectActed, By: e.By}
+		switch {
+		case t.Verb == TaskChecks && is(ChecksPass, CheckInGoOn):
+			// Your answer's kept, and the question stays open until the
+			// step has passed (which closes it): one that couldn't be
+			// passed is still yours to pass, with why it couldn't.
+			return Next{Effects: []Effect{answered(true)}, Exit: &StepExit{By: e.By, Why: "passed by the user, checks as they were", After: []Effect{acted}}}
+		case t.Verb == TaskChecks && is(ChecksSendBack):
+			return Next{Effects: []Effect{answered(false), {Kind: EffectSendBack, By: e.By}, acted}}
+		case t.Verb == TaskTime && is(TimeMore):
+			return Next{Effects: []Effect{answered(false), {Kind: EffectMoreTime, By: e.By}, acted}}
+		case t.Verb == TaskTime && is(TimeWrapUp):
+			return Next{Effects: []Effect{answered(false), {Kind: EffectWrapUp, By: e.By}, acted}}
+		case is(CheckInNotYet):
+			return Next{Effects: []Effect{acted}, Said: fmt.Sprintf("step %d stays yours", c.Step.N)}
+		}
 	}
 	return Next{}
 }

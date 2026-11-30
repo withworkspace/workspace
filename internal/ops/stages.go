@@ -535,36 +535,11 @@ func (w *Workspace) AnswerTask(slug string, n int, by Actor, text string) (Answe
 			return out, err
 		}
 	}
-	if t.Step > 0 && t.Verb == mission.TaskDo {
-		if out, ok, err := w.answerWait(m, t, by, text); ok || err != nil {
+	if t.Step > 0 {
+		// Raised at a step: answered there, by its kind (answerAtStep),
+		// where the answer's one its kind asked for.
+		if out, ok, err := w.answerAtStep(m, t, by, text); ok || err != nil {
 			return out, err
-		}
-	}
-	if t.Step > 0 && (t.Verb == mission.TaskChecks || t.Verb == mission.TaskTime) {
-		if out, ok, err := w.answerAtWork(m, t, by, text); ok || err != nil {
-			return out, err
-		}
-	}
-	if t.Step > 0 && t.Verb == mission.TaskApprove {
-		// The planner's step, asked of you when the planner couldn't be:
-		// its kind's to say (mission's planKind).
-		if _, st, _, _, _, ok := w.machineStep(m.Slug); ok && !st.Held() && st.N == t.Step && st.Step.Type == mission.StepPlan {
-			adv, err := w.advance(m.Slug, st.N, mission.StepEvent{Kind: mission.StepAnswered, Text: text, Task: &t}, by)
-			if err != nil {
-				return Answered{}, err
-			}
-			return Answered{Slug: m.Slug, Next: adv.Said}, nil
-		}
-	}
-	if t.Step > 0 && (t.Verb == mission.TaskReview || t.Verb == mission.TaskAnswer || t.Verb == mission.TaskLand) {
-		// A step that's yours, asked as the mission reached it: what your
-		// answer comes to is its kind's to say (mission's yoursKind).
-		if _, st, _, _, _, ok := w.machineStep(m.Slug); ok && !st.Held() && st.N == t.Step && st.Step.Who == mission.WhoYou && st.Step.Type != mission.StepWait && t.Verb != mission.TaskApprove {
-			adv, err := w.advance(m.Slug, st.N, mission.StepEvent{Kind: mission.StepAnswered, Text: text, Task: &t}, by)
-			if err != nil {
-				return Answered{}, err
-			}
-			return Answered{Slug: m.Slug, Next: adv.Said}, nil
 		}
 	}
 	goOn, notYet := strings.EqualFold(text, mission.CheckInGoOn), strings.EqualFold(text, mission.CheckInNotYet)
@@ -641,69 +616,6 @@ func (w *Workspace) AnswerTask(slug string, n int, by Actor, text string) (Answe
 		}
 	}
 	return out, nil
-}
-
-// answerAtWork answers a Work step's task with one of the answers it
-// suggests: its checks' (pass it, send it back) or its limit's (more time,
-// wrap up). Anything else is answered as at any step of yours (ok false):
-// a decision, for the orchestrator, the step staying yours.
-func (w *Workspace) answerAtWork(m *mission.Mission, t mission.Task, by Actor, text string) (Answered, bool, error) {
-	is := func(answers ...string) bool {
-		for _, a := range answers {
-			if strings.EqualFold(text, a) {
-				return true
-			}
-		}
-		return false
-	}
-	out := Answered{Slug: m.Slug}
-	closeTask := func() error {
-		_, _, err := w.Missions.AnswerTask(m.Slug, t.N, text, by.By(), false)
-		return wrap(err)
-	}
-	switch {
-	case t.Verb == mission.TaskChecks && is(mission.ChecksPass, mission.CheckInGoOn):
-		// Your answer is kept, and the question stays open until the
-		// step has passed (which closes it): one that couldn't be passed
-		// is still yours to pass, with why it couldn't.
-		if _, _, err := w.Missions.AnswerTask(m.Slug, t.N, text, by.By(), true); err != nil {
-			return out, true, wrap(err)
-		}
-		acc, err := w.AcceptStage(m.Slug, by, "passed by the user, checks as they were")
-		if err != nil {
-			return out, true, err
-		}
-		out.Next = acc.Next
-	case t.Verb == mission.TaskChecks && is(mission.ChecksSendBack):
-		if err := closeTask(); err != nil {
-			return out, true, err
-		}
-		said, err := w.SendBack(m.Slug, t.Step, by)
-		if err != nil {
-			return out, true, err
-		}
-		out.Next = said
-	case t.Verb == mission.TaskTime && is(mission.TimeMore):
-		if err := closeTask(); err != nil {
-			return out, true, err
-		}
-		said, err := w.MoreTime(m.Slug, t.Step, 0, by)
-		if err != nil {
-			return out, true, err
-		}
-		out.Next = said
-	case t.Verb == mission.TaskTime && is(mission.TimeWrapUp):
-		if err := closeTask(); err != nil {
-			return out, true, err
-		}
-		out.Next = w.wrapUp(m.Slug, t.Step, by)
-	case is(mission.CheckInNotYet):
-		out.Next = fmt.Sprintf("step %d stays yours", t.Step)
-	default:
-		return out, false, nil
-	}
-	w.youActed(m.Slug, by)
-	return out, true, nil
 }
 
 // Dismissed is a mission's question, the crew queued for you, or the

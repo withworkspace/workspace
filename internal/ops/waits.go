@@ -231,38 +231,6 @@ func (w *Workspace) tickStep(m *mission.Mission, st mission.StageState) {
 	w.advance(m.Slug, st.N, e, AsWS) //nolint:errcheck // moved on meanwhile: nothing to tell
 }
 
-// answerWait answers a Wait on you: Done (alone, or with what you did
-// after it) marks it done, and Pass it passes it whatever its checks say.
-// What follows is its kind's to say (mission's waitKind): marked done, a
-// watched step is looked at first: met, it's passed; unmet, it stays
-// yours, with what the look found. Anything else is answered as at any
-// step of yours (ok false).
-func (w *Workspace) answerWait(m *mission.Mission, t mission.Task, by Actor, text string) (Answered, bool, error) {
-	out := Answered{Slug: m.Slug}
-	_, done := mission.SaysDone(text)
-	pass := strings.EqualFold(text, mission.ChecksPass)
-	if !done && !pass {
-		return out, false, nil
-	}
-	cur, ok := currentStep(w.Missions, m)
-	if !ok || cur.N != t.Step || cur.Step.Type != mission.StepWait {
-		// The step's moved on since it was asked: the task is moot.
-		w.Missions.CloseTask(m.Slug, t.N, by.By(), "") //nolint:errcheck // moot either way
-		out.Next = fmt.Sprintf("step %d already moved on", t.Step)
-		return out, true, nil
-	}
-	e := mission.StepEvent{Kind: mission.StepMarkedDone, Text: text}
-	if pass {
-		e.Kind = mission.StepPassedAsIs
-	}
-	adv, err := w.advance(m.Slug, cur.N, e, by)
-	if err != nil {
-		return out, true, err
-	}
-	out.Next = adv.Said
-	return out, true, nil
-}
-
 // SayWaiting records that a mission waits on something outside it that ws
 // can't see happen, for whoever says so (ws mission wait); "" takes it
 // back.

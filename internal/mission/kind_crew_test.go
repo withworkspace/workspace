@@ -110,3 +110,57 @@ func TestHeldKind(t *testing.T) {
 		t.Errorf("once started it's %T", k)
 	}
 }
+
+// Your answer to what ws asked of a Work step's checks, or its time, is
+// its kind's to act on; anything else isn't.
+func TestCrewKind_Answered(t *testing.T) {
+	now := time.Date(2026, 11, 30, 12, 0, 0, 0, time.UTC)
+	m, st := yoursAt(t, "Work: Fix it.\n   - in: `api`\n   - check: `go test ./...` passes")
+	c := StepCtx{M: m, Step: st, Now: now}
+	yours := crewPhase(CrewStepYours, "", time.Time{}, now)
+	checks := &Task{N: 4, Kind: TaskYours, Verb: TaskChecks, Step: 2}
+	limit := &Task{N: 5, Kind: TaskYours, Verb: TaskTime, Step: 2}
+	for _, tc := range []struct {
+		name    string
+		task    *Task
+		text    string
+		effects []string
+		keep    bool
+		passed  bool
+		said    string
+		not     bool // not its to act on
+	}{
+		{name: "pass it", task: checks, text: "pass it", effects: []string{EffectAnswered}, keep: true, passed: true},
+		{name: "go on passes it too", task: checks, text: "Go on", effects: []string{EffectAnswered}, keep: true, passed: true},
+		{name: "send it back", task: checks, text: "Send it back", effects: []string{EffectAnswered, EffectSendBack, EffectActed}},
+		{name: "more time", task: limit, text: "More time", effects: []string{EffectAnswered, EffectMoreTime, EffectActed}},
+		{name: "wrap up", task: limit, text: "Wrap up", effects: []string{EffectAnswered, EffectWrapUp, EffectActed}},
+		{name: "not yet", task: checks, text: "Not yet", effects: []string{EffectActed}, said: "step 2 stays yours"},
+		{name: "more time isn't an answer about its checks", task: checks, text: "More time", not: true},
+		{name: "anything else is a decision, for the orchestrator", task: checks, text: "Drop the second check", not: true},
+		{name: "a question that isn't its own", task: &Task{N: 6, Verb: TaskApprove, Step: 2}, text: "Go on", not: true},
+	} {
+		next := crewKind{}.On(c, yours, StepEvent{Kind: StepAnswered, By: "you", Text: tc.text, Task: tc.task})
+		if next.Unhandled() != tc.not {
+			t.Errorf("%s: unhandled %v, want %v (%+v)", tc.name, next.Unhandled(), tc.not, next)
+			continue
+		}
+		if got := effectKinds(next.Effects); len(got) != len(tc.effects) {
+			t.Errorf("%s: effects %v, want %v", tc.name, got, tc.effects)
+		}
+		for i, f := range next.Effects {
+			if f.Kind != tc.effects[i] {
+				t.Errorf("%s: effects %v, want %v", tc.name, effectKinds(next.Effects), tc.effects)
+			}
+			if f.Kind == EffectAnswered && (f.Task != tc.task.N || f.Keep != tc.keep) {
+				t.Errorf("%s: its task answered as %+v", tc.name, f)
+			}
+		}
+		if x := next.Exit; tc.passed != (x != nil) || x != nil && (x.By != "you" || x.Why != "passed by the user, checks as they were" || x.Plain) {
+			t.Errorf("%s: exit %+v", tc.name, x)
+		}
+		if next.Said != tc.said {
+			t.Errorf("%s: said %q, want %q", tc.name, next.Said, tc.said)
+		}
+	}
+}

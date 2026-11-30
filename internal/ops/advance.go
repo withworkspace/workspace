@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/withworkspace/workspace/internal/mission"
@@ -32,6 +33,9 @@ type Advanced struct {
 	// Results is what ws's look at its checks came to, when the event
 	// had it look.
 	Results []mission.CheckResult
+	// Handled: the step's kind had something to say of the event. An
+	// answer that wasn't its to act on is answered as any other.
+	Handled bool
 }
 
 // errStepMoved is an event for a step the mission isn't at any more, or
@@ -279,6 +283,10 @@ func (w *Workspace) advance(slug string, n int, e mission.StepEvent, by Actor) (
 			e.Now = w.now()
 		}
 		next := kind.On(w.stepCtx(m, st), p, e)
+		if next.Unhandled() && e.Kind == mission.StepAnswered {
+			return out, nil
+		}
+		out.Handled = true
 		if kept == 0 && next.Phase == nil && next.Exit == nil {
 			// Reached before phases were kept, and staying where its kind
 			// adopted it: that's kept from now.
@@ -410,6 +418,20 @@ func (w *Workspace) effect(slug string, st mission.StageState, f mission.Effect,
 		}
 	case mission.EffectWake:
 		w.Notify(slug, mission.OrchestratorEvent{Trigger: f.Text})
+	case mission.EffectSendBack:
+		said, err := w.SendBack(slug, st.N, actorBy(f.By))
+		if err != nil {
+			return nil, err
+		}
+		out.Said = said
+	case mission.EffectMoreTime:
+		said, err := w.MoreTime(slug, st.N, 0, actorBy(f.By))
+		if err != nil {
+			return nil, err
+		}
+		out.Said = said
+	case mission.EffectWrapUp:
+		out.Said = w.wrapUp(slug, st.N, actorBy(f.By))
 	case mission.EffectHold:
 		m, err := w.Missions.Load(slug)
 		if err != nil {
@@ -486,4 +508,34 @@ func (w *Workspace) passed(slug string, n int, by, why string, types ...string) 
 		return adv.Said, err
 	}
 	return w.tryPassStep(slug, n, by, why, types...)
+}
+
+// answerAtStep answers a task of yours raised at a step of the plan the
+// mission's at, by putting your answer to the step's kind: where it was
+// raised is where it's answered. ok is false where the kind had nothing
+// to say of it (an answer it didn't ask for, a step that waits for a call
+// to start, a brief's stage), and it's answered as any other.
+func (w *Workspace) answerAtStep(m *mission.Mission, t mission.Task, by Actor, text string) (Answered, bool, error) {
+	out := Answered{Slug: m.Slug}
+	_, st, _, _, _, ok := w.machineStep(m.Slug)
+	if !ok || st.N != t.Step {
+		// The step's moved on since it was asked. What marked a Wait done
+		// is moot; anything else is answered as it would have been.
+		_, done := mission.SaysDone(text)
+		if t.Verb == mission.TaskDo && (done || strings.EqualFold(text, mission.ChecksPass)) {
+			w.Missions.CloseTask(m.Slug, t.N, by.By(), "") //nolint:errcheck // moot either way
+			out.Next = fmt.Sprintf("step %d already moved on", t.Step)
+			return out, true, nil
+		}
+		return out, false, nil
+	}
+	if st.Held() {
+		return out, false, nil
+	}
+	adv, err := w.advance(m.Slug, st.N, mission.StepEvent{Kind: mission.StepAnswered, Text: text, Task: &t}, by)
+	if err != nil || !adv.Handled {
+		return out, err != nil, err
+	}
+	out.Next = adv.Said
+	return out, true, nil
 }

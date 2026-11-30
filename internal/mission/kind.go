@@ -130,6 +130,12 @@ const (
 	// EffectHold: have whoever makes the call at a step that waits for
 	// one make it: the orchestrator, or you. It comes to a StepStood.
 	EffectHold = "hold"
+	// EffectSendBack: send the step back to its crew, with what its
+	// checks found unmet. EffectMoreTime: give its crew more time.
+	// EffectWrapUp: have its crew wrap up, its time out.
+	EffectSendBack = "send-back"
+	EffectMoreTime = "more-time"
+	EffectWrapUp   = "wrap-up"
 )
 
 // Effect is one thing for ws to do.
@@ -161,12 +167,19 @@ type StepExit struct {
 
 // Next is what follows an event: the phase the step's now in (nil where
 // it stays), what ws is to do, and its exit, if it's leaving. Said is
-// what happened, in words.
+// what happened, in words. A Next with nothing in it is an event that
+// isn't the kind's to act on (Unhandled): an answer to something its
+// kind didn't ask is answered as any other.
 type Next struct {
 	Phase   *StepPhase
 	Effects []Effect
 	Exit    *StepExit
 	Said    string
+}
+
+// Unhandled reports whether the kind had nothing to say of the event.
+func (n Next) Unhandled() bool {
+	return n.Phase == nil && len(n.Effects) == 0 && n.Exit == nil && n.Said == ""
 }
 
 // StepCtx is what a kind reads of the step it's asked about.

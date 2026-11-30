@@ -97,6 +97,18 @@ func (waitKind) Adopt(c StepCtx) StepPhase {
 
 func (waitKind) On(c StepCtx, p StepPhase, e StepEvent) Next {
 	st := c.Step
+	if e.Kind == StepAnswered {
+		// Your answer to what it asked of you: Done marks it done, Pass it
+		// passes it as it is. Anything else isn't its to act on.
+		if e.Task == nil || e.Task.Verb != TaskDo {
+			return Next{}
+		}
+		if _, done := SaysDone(e.Text); done {
+			e.Kind = StepMarkedDone
+		} else if strings.EqualFold(e.Text, ChecksPass) {
+			e.Kind = StepPassedAsIs
+		}
+	}
 	switch e.Kind {
 	case StepLooked:
 		met := len(e.Results) > 0

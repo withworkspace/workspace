@@ -233,3 +233,28 @@ func TestKindOf(t *testing.T) {
 		t.Error("a brief's stage is a machine")
 	}
 }
+
+// Your answer to a Wait's own question marks it done or passes it as it
+// is; anything else, or an answer to something it didn't ask, isn't its
+// to act on.
+func TestWaitKind_Answered(t *testing.T) {
+	m, st := waitAt(t, waitOnYou)
+	c := StepCtx{M: m, Step: st}
+	todo := StepPhase{Name: WaitToDo, Yield: doYou, Epoch: 1}
+	task := &Task{N: 2, Kind: TaskYours, Verb: TaskDo, Step: 2}
+	on := func(text string, task *Task) Next {
+		return waitKind{}.On(c, todo, StepEvent{Kind: StepAnswered, By: "you", Text: text, Task: task})
+	}
+	if x := on("done: tagged v2", task).Exit; x == nil || x.Why != "marked done by the user: tagged v2" {
+		t.Errorf("done: %+v", x)
+	}
+	if x := on("Pass it", task).Exit; x == nil || x.Why != "passed by the user, checks as they were" {
+		t.Errorf("pass it: %+v", x)
+	}
+	if next := on("Who tags it?", task); !next.Unhandled() {
+		t.Errorf("a question back: %+v", next)
+	}
+	if next := on("Done", &Task{N: 3, Verb: TaskApprove, Step: 2}); !next.Unhandled() {
+		t.Errorf("done, to something it didn't ask: %+v", next)
+	}
+}

@@ -101,6 +101,9 @@ func (planKind) On(c StepCtx, p StepPhase, e StepEvent) Next {
 		task := 0
 		asked := &Asked{By: RoleOrchestrator}
 		if t := e.Task; t != nil {
+			if t.Verb != TaskApprove {
+				return Next{}
+			}
 			task = t.N
 			asked = &Asked{By: firstNonEmpty(t.By, RoleOrchestrator), Text: oneLineOf(t.Text)}
 		}

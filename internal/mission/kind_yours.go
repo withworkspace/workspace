@@ -80,6 +80,9 @@ func (yoursKind) On(c StepCtx, p StepPhase, e StepEvent) Next {
 		task := 0
 		asked := &Asked{By: RoleOrchestrator}
 		if t := e.Task; t != nil {
+			if t.Verb != TaskReview && t.Verb != TaskAnswer && t.Verb != TaskLand {
+				return Next{} // not what it asked as the mission reached it
+			}
 			task = t.N
 			asked = &Asked{By: firstNonEmpty(t.By, RoleOrchestrator), Text: oneLineOf(t.Text)}
 		}
