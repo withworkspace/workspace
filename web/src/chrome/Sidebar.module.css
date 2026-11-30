@@ -1,5 +1,6 @@
-/* The sidebar (Sidebar.tsx): a rounded card over the page's ground, open
-   or folded to a rail. */
+/* The sidebar (Sidebar.tsx): a rounded card on the page's ground, open
+   or folded to a rail. Docked, it lies flat on the ground: no shadow, so
+   the page comes first. Only when it opens over the page is it lifted. */
 
 @layer ui {
   .sidebar {
@@ -24,7 +25,6 @@
     border: 1px solid var(--line);
     border-radius: var(--radius-lg);
     background: var(--backdrop);
-    box-shadow: var(--shadow);
     transition:
       width var(--slow) var(--ease),
       box-shadow var(--slow) var(--ease);

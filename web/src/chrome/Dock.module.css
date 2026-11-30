@@ -1,5 +1,6 @@
 /* A dock (Dock.tsx): a card docked beside the page or below it. The
-   sidebar's card, on another side. */
+   sidebar's card, on another side: flat on the ground while docked, lifted
+   only when it's over the page. */
 
 @layer ui {
   .dock {
@@ -15,7 +16,6 @@
     border: 1px solid var(--line);
     border-radius: var(--radius-lg);
     background: var(--backdrop);
-    box-shadow: var(--shadow);
   }
 
   .beside {
@@ -29,12 +29,13 @@
     max-height: var(--dock-most, none);
   }
 
-  /* A sheet: it fills its place. */
+  /* A sheet: it fills its place, over the page, so lifted off it. */
   .sheet {
     flex: 1;
     width: auto;
     height: auto;
     max-height: none;
+    box-shadow: var(--shadow-lg);
   }
 
   /* Over the page: the same solid card, lifted off the page by a deeper
