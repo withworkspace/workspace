@@ -149,7 +149,10 @@ func MachineOf(s Snapshot) Machine {
 				m.Problems = append(m.Problems, Problem{Kind: ProblemOverdue, Path: stepPath(m.Step, p.Name), Since: p.Since,
 					Text: fmt.Sprintf("step %d's %s was to be over %s ago, and is still its phase", m.Step, p.Name, Elapsed(s.now().Sub(p.Yield.Until)))})
 			}
-		case on && at == m.Step && p.Yield.Court() != m.Route.Yield.Court():
+		case on && at == m.Step && m.Route.Yield.Court() != CourtAgent && p.Yield.Court() != m.Route.Yield.Court():
+			// Both at rest, in different courts. (A headline that's ws's
+			// or an agent's turn is of something under way, which its
+			// record catches up with: a merge ws is about to take in.)
 			m.Problems = append(m.Problems, Problem{Kind: ProblemDrift, Path: stepPath(m.Step, p.Name), Since: p.Since,
 				Text: fmt.Sprintf("step %d is kept as %s (%s), and reads as %s (%s)", m.Step, p.Name, p.Yield.Kind, m.Route.Name, m.Route.Yield.Kind)})
 		}
