@@ -267,7 +267,7 @@ func TestByproductsAreNotReadKeptPutBackOrSaid(t *testing.T) {
 	r, err := s.Start(Start{
 		Name: "build", Type: Task, Repo: "demo", Worktree: "feat", Dir: dir, Recipe: "build",
 		Command: "mkdir -p dist/__pycache__ .pytest_cache src/__pycache__ && echo b > dist/b.js && echo c > dist/__pycache__/c.pyc && echo p > .pytest_cache/x && echo p > src/__pycache__/b.pyc && echo s > stray.txt",
-		Owner: Owner{Kind: ByNone}, TTL: time.Hour, By: "you", Key: "kb", Outputs: []string{"dist"}, Byproducts: bys,
+		Owner:   Owner{Kind: ByNone}, TTL: time.Hour, By: "you", Key: "kb", Outputs: []string{"dist"}, Byproducts: bys,
 		Keep: keepCmd(t), Env: append(os.Environ(), keepEnv+"=1"),
 	}, time.Now())
 	if err != nil {
