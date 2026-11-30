@@ -35,7 +35,7 @@ import { ActConfirmer } from "./automations/ActConfirmer";
 import { Below } from "./chrome/Below";
 import { useBelow } from "./chrome/belowViews";
 import { Beside } from "./chrome/Beside";
-import { docksQuery, floatBeside, hideSidebar, keepsSidebarQuery, narrowQuery, sidebarPlace, toggleBelow, toggleBeside } from "./chrome/chromeState";
+import { docksQuery, floatBeside, hideSidebar, keepsSidebarQuery, narrowQuery, pressBeside, sidebarPlace, toggleBelow } from "./chrome/chromeState";
 import { ConnectionBanner } from "./chrome/ConnectionBanner";
 import { FindButton } from "./chrome/FindButton";
 import { Foot } from "./chrome/Foot";
@@ -125,10 +125,10 @@ export function App() {
   const setRoomy = useChromeStore((c) => c.setRoomy);
   useLayoutEffect(() => setRoomy(roomy), [setRoomy, roomy]);
   const beside = useBeside();
-  // Its toggle's there while there's something to peek at here, or while
-  // it's there (docked, it stays with nothing here).
-  const besideToggles = beside.all.length > 0 || beside.shown;
-  useCommands(everywhereKeys, { beside: () => besideToggles && changeChrome(toggleBeside) });
+  // Its toggle's always at the foot: pressed with nothing here, it's
+  // drawn empty, saying how something comes to be in it.
+  const pressBesideToggle = () => changeChrome((c) => pressBeside(c, beside.shown));
+  useCommands(everywhereKeys, { beside: pressBesideToggle });
   // z peeks at what the pointer's on, there (chrome/usePeekKey.ts).
   usePeekKey();
   // C begins a conversation there, about nothing: the place to say the
@@ -285,13 +285,13 @@ export function App() {
             </>
           }
           // The bell (what happened: the feed of notifications, opened over
-          // the page), then Beside's toggle, there while there's something to
-          // peek at here; marked, closed, with what's new.
+          // the page), then Beside's toggle, always there; marked, closed,
+          // while there's something begun to come back to.
           end={
             workspace && (
               <>
                 <NotificationsBell />
-                {besideToggles && <FootBeside open={beside.shown} waiting={beside.all.length} onPress={() => changeChrome(toggleBeside)} over={beside.over} onOver={roomy ? (over) => changeChrome((c) => floatBeside(c, over)) : undefined} />}
+                <FootBeside open={beside.shown} waiting={beside.waiting} onPress={pressBesideToggle} over={beside.over} onOver={roomy ? (over) => changeChrome((c) => floatBeside(c, over)) : undefined} />
               </>
             )
           }

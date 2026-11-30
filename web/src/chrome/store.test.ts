@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it } from "vitest";
-import { resting } from "./chromeState";
+import { pressBeside, resting } from "./chromeState";
 import { besideNow, useChromeStore } from "./store";
 
 // The store, as anything in the window uses it: by its actions, with no
@@ -77,6 +77,43 @@ describe("where the window hasn't room for it", () => {
     store().close("/conversations/x", { yours: true });
     expect(store().chrome.beside.open).toBe(true);
     expect(beside().shown).toBe(false);
+  });
+});
+
+describe("its toggle", () => {
+  it("opens it empty where it isn't drawn, floating too, and closes it where it is", () => {
+    expect(beside().shown).toBe(false);
+    store().change((c) => pressBeside(c, beside().shown));
+    expect(beside()).toMatchObject({ shown: true, all: [], over: true });
+    store().setHere("mission:dark-mode");
+    expect(beside().shown).toBe(true);
+    store().change((c) => pressBeside(c, beside().shown));
+    expect(beside().shown).toBe(false);
+  });
+
+  it("opened empty, goes with what's opened in it as it would have", () => {
+    store().change((c) => pressBeside(c, beside().shown));
+    store().setHere("document:records:adr/3.md");
+    store().open("/conversations/x", { here: true });
+    store().setHere("mission:dark-mode");
+    expect(beside().shown).toBe(false);
+  });
+
+  it("opens it where it's open and not drawn: floating, its last tab closed", () => {
+    store().open("/conversations/x");
+    store().close("/conversations/x", { yours: true });
+    store().change((c) => pressBeside(c, beside().shown));
+    expect(beside()).toMatchObject({ shown: true, all: [] });
+  });
+
+  it("is marked only for what's begun, not a conversation nothing's been said in", () => {
+    store().setHere("thing:fixture/THING-2");
+    store().give("/ask/THING-2", { start: () => Promise.reject(new Error("unused")) });
+    store().open("/ask/THING-2", { here: true });
+    store().open("/conversations/new");
+    expect(beside()).toMatchObject({ all: ["/ask/THING-2", "/conversations/new"], waiting: 0 });
+    store().open("/conversations/x");
+    expect(beside().waiting).toBe(1);
   });
 });
 

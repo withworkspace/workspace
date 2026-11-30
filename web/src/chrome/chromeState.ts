@@ -63,6 +63,10 @@ export interface ChromeState {
     // Which was in front on each thing's page ("" where the page is of
     // nothing): coming back to a thing, what was in front there is again.
     fronts: Record<string, string>;
+    // Opened from its toggle with nothing in it here: it's drawn, empty,
+    // until it's closed or something's opened in it. (Floating, Beside
+    // otherwise isn't drawn with nothing here.) Not kept across loads.
+    bare?: boolean;
   };
   // Below: what's going on while you're on the page, under it. Its tabs
   // are views (what's running, what it came to), which whoever draws it
@@ -169,7 +173,7 @@ export function openBeside(s: ChromeState, ref: string, o: { inPlaceOf?: string;
   else tabs = was ? tabs.map((t) => (t === was ? ref : t)) : [...tabs, ref];
   let about = without(s.beside.about, was);
   if (isNew && o.about !== undefined) about = { ...about, [ref]: o.about };
-  return { ...s, beside: { ...s.beside, open: true, tabs, about, front: ref, fronts: frontAt(s.beside.fronts, o.here, ref) } };
+  return { ...s, beside: { ...s.beside, open: true, bare: undefined, tabs, about, front: ref, fronts: frontAt(s.beside.fronts, o.here, ref) } };
 }
 
 // pickBeside brings a tab to the front, here.
@@ -215,7 +219,13 @@ export function peekBeside(s: ChromeState, to: string, here?: string): ChromeSta
   return { ...picked, beside: { ...picked.beside, open: true } };
 }
 
-export const toggleBeside = (s: ChromeState): ChromeState => ({ ...s, beside: { ...s.beside, open: !s.beside.open } });
+export const toggleBeside = (s: ChromeState): ChromeState => ({ ...s, beside: { ...s.beside, open: !s.beside.open, bare: undefined } });
+
+// pressBeside is its toggle (at the foot, or \): it closes Beside where
+// it's drawn, and where it isn't it opens it, drawn even with nothing in
+// it here. shown: whether it's drawn now (store.ts's besideNow), which
+// is more than open: floating, it's open and not drawn with nothing here.
+export const pressBeside = (s: ChromeState, shown: boolean): ChromeState => ({ ...s, beside: { ...s.beside, open: !shown, bare: shown ? undefined : true } });
 
 export const floatBeside = (s: ChromeState, over: boolean): ChromeState => ({ ...s, beside: { ...s.beside, over } });
 
