@@ -2,6 +2,7 @@ package run_test
 
 import (
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -71,6 +72,33 @@ func TestRun_StartsListsAndStops(t *testing.T) {
 	}
 	if list := lsJSON(t, w); len(list) != 1 {
 		t.Fatalf("after stop: %v", list)
+	}
+}
+
+// A command that ends by itself before it's up was a one-off, not a
+// service that didn't start: what it printed is printed, and ws run exits
+// as it did.
+func TestRun_ACommandThatEndsIsDoneNotAFailedService(t *testing.T) {
+	w, _ := runsWorkspace(t)
+	res := testutil.RunCommand(t, w.Root, nil, "run", "--", "sh", "-c", "echo made it")
+	if res.Err != nil {
+		t.Fatalf("a command that exits 0: %v\n%s%s", res.Err, res.Stdout, res.Stderr)
+	}
+	if res.Stdout != "made it\n" || !strings.Contains(res.Stderr, "sh.feat.api done") || strings.Contains(res.Stderr, "before listening") {
+		t.Errorf("exit 0 said:\n%s---\n%s", res.Stdout, res.Stderr)
+	}
+	res = testutil.RunCommand(t, w.Root, nil, "run", "--", "sh", "-c", "echo nope; exit 3")
+	var exit *cli.ExitCodeError
+	if !errors.As(res.Err, &exit) || exit.Code != 3 {
+		t.Fatalf("a command that exits 3: %v\n%s%s", res.Err, res.Stdout, res.Stderr)
+	}
+	if res.Stdout != "nope\n" || !strings.Contains(res.Stderr, "exited (3)") {
+		t.Errorf("exit 3 said:\n%s---\n%s", res.Stdout, res.Stderr)
+	}
+	// One that's still running when the wait is up stays a service.
+	res = testutil.RunCommand(t, w.Root, nil, "run", "--wait", "300ms", "--for", "none", "--", "sleep", "300")
+	if res.Err != nil || !strings.Contains(res.Stderr, "is running, but wasn't up") || !strings.Contains(res.Stdout, "name   sleep.feat.api") {
+		t.Errorf("a command that keeps running: %v\n%s%s", res.Err, res.Stdout, res.Stderr)
 	}
 }
 
