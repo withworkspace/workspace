@@ -287,3 +287,51 @@ func TestWaitKind_ACheckThatCantBeLookedAt(t *testing.T) {
 		t.Errorf("met, once yours: %+v", passed)
 	}
 }
+
+// A look you ask for is ws's while it looks: the step's looking, and
+// reads so, in place of yours to do or watching. Not there yet, it's
+// where it rested; met, it's passed.
+func TestWaitKind_ALookYouAskFor(t *testing.T) {
+	now := time.Date(2026, 11, 30, 12, 0, 0, 0, time.UTC)
+	m, st := yoursAt(t, "Wait: It's tagged.\n   - on: you\n   - check: `test -f tagged` passes")
+	c := StepCtx{M: m, Step: st, Now: now}
+	rest := waitKind{}.Adopt(c)
+	asked := waitKind{}.On(c, rest, StepEvent{Kind: StepLookAsked, By: "you"})
+	if p := asked.Phase; p == nil || p.Name != WaitLooking || p.Yield.Kind != YieldBusy || !p.Yield.Until.Equal(now.Add(confirmWithin)) {
+		t.Fatalf("asked to look: %+v", asked.Phase)
+	}
+	looking := *asked.Phase
+	unmet := []CheckResult{{Check: "`test -f tagged` passes", Result: CheckUnmet, Evidence: "exit 1"}}
+	for _, e := range []StepEvent{{Kind: StepLooked, Results: unmet}, {Kind: StepRestarted}, {Kind: StepTick, Now: now.Add(confirmWithin + time.Second)}} {
+		if next := (waitKind{}).On(c, looking, e); next.Phase == nil || next.Phase.Name != rest.Name || next.Phase.Yield.Kind != rest.Yield.Kind {
+			t.Errorf("%s while looking: %+v, want %s", e.Kind, next.Phase, rest.Name)
+		}
+	}
+	met := []CheckResult{{Check: "`test -f tagged` passes", Result: CheckMet}}
+	if next := (waitKind{}).On(c, looking, StepEvent{Kind: StepLooked, Results: met}); next.Exit == nil || next.Exit.By != "ws" {
+		t.Errorf("met while looking: %+v", next)
+	}
+	if next := (waitKind{}).On(c, looking, StepEvent{Kind: StepLookAsked, By: "you"}); !next.Unhandled() {
+		t.Errorf("asked again while looking: %+v", next)
+	}
+
+	// It reads as ws's while it looks, though the step's yours to do.
+	started := now.Add(-time.Hour)
+	recordFor(m, m.Plan.Stages(), m.Plan.Stages()[0]).Accepted = &started
+	r := recordFor(m, m.Plan.Stages(), st.Stage)
+	looking.Epoch, looking.Since = 2, now
+	r.Started, r.Phase = &started, &looking
+	m.Tasks = []Task{{N: 1, Kind: TaskYours, Verb: TaskDo, Step: 2, Text: "Step 2 is yours to do: tag it.", By: "ws", At: started}}
+	s := Snapshot{M: m, State: Active, Now: now}
+	hs := Resolve(s)
+	if hs[0].Court != CourtAgent || !strings.Contains(hs[0].Text, "ws is looking at what step 2 waits for") || slices.ContainsFunc(hs, func(h Headline) bool { return h.Court == CourtYou }) {
+		t.Errorf("while looking it reads %q (%s), with %v", hs[0].Text, hs[0].Court, kindStrings(kindsOf(hs)))
+	}
+	if mc := MachineOf(s); len(mc.Problems) != 0 {
+		t.Errorf("while looking: %+v", mc.Problems)
+	}
+	s.Now = now.Add(confirmWithin + time.Minute)
+	if h := Resolve(s)[0]; h.Court != CourtYou {
+		t.Errorf("past its time it reads %q (%s)", h.Text, h.Court)
+	}
+}

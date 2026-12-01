@@ -153,6 +153,13 @@ func (w *Workspace) CheckWait(slug string, by Actor) (string, error) {
 	case !st.Step.Watched():
 		return "", refused("not-watched", "step %d has no check to run: mark done once it has happened", st.N)
 	}
+	// It's ws's from here, looking, until what it finds is in: its
+	// commands may take a minute each.
+	if _, err := w.advance(slug, st.N, mission.StepEvent{Kind: mission.StepLookAsked}, by); err == nil {
+		if _, again, ok := w.waitAt(slug); ok {
+			st = again // as it's kept now: what the look finds is for that
+		}
+	}
 	results, met := w.lookAtWait(m, st)
 	adv, err := w.looked(slug, st, results)
 	if err != nil {

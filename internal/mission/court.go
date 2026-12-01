@@ -636,6 +636,16 @@ func (s Snapshot) Headlines() []Headline {
 	answering := slices.ContainsFunc(slices.Concat(working, starting), func(c Crew) bool { return c.Role == RoleAnswer })
 	// A Land step whose capsule ws is landing, as you asked: ws's until
 	// it has, or it comes back to you with why not.
+	// A Wait ws is looking at now, as you asked: ws's until what it
+	// finds is in.
+	lookingAt := 0
+	if st, ok := s.currentStep(); ok {
+		if p := st.Phase(); p != nil && p.Name == WaitLooking && st.Step.Type == StepWait && !s.now().After(p.Yield.Until) {
+			lookingAt = st.N
+			add(Headline{Yield: p.Yield, Path: stepPath(st.N, "looking"), Kind: KindChecking, Label: "… looking", By: "ws", Since: p.Since,
+				Text: fmt.Sprintf("ws is looking at what step %d waits for (%s)", st.N, checkCommands(st.Step.Checks)), Action: Action{Label: "nothing to do"}})
+		}
+	}
 	landing, landingAt := "", 0
 	if st, ok := s.currentStep(); ok {
 		if c := st.Landing(s.now()); c != "" {
@@ -650,6 +660,9 @@ func (s Snapshot) Headlines() []Headline {
 			continue
 		}
 		if landing != "" && t.Step == landingAt && t.Verb == TaskLand {
+			continue
+		}
+		if lookingAt > 0 && t.Step == lookingAt && t.Verb == TaskDo {
 			continue
 		}
 		if t.Verb == TaskReview && t.Step > 0 {
@@ -852,7 +865,7 @@ func (s Snapshot) Headlines() []Headline {
 
 	// The plan's step waits on CI or someone outside ws.
 	stepWaits := false
-	if st := s.waitingStep(); st != nil && !onIt && s.State != Parked && !s.orchestrating() {
+	if st := s.waitingStep(); st != nil && !onIt && s.State != Parked && !s.orchestrating() && lookingAt == 0 {
 		stepWaits = true
 		add(s.stepWaitHeadline(*st))
 	}

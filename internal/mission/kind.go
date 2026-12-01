@@ -41,6 +41,9 @@ const (
 	// StepLooked: ws looked at its checks. Results is what they came to,
 	// Text that in words.
 	StepLooked = "looked"
+	// StepLookAsked: you asked ws to look now at what a watched Wait
+	// waits for, and it's looking.
+	StepLookAsked = "look-asked"
 	// StepMarkedDone: someone said what it waits for has happened, or
 	// that they've done it. Text is what they said.
 	StepMarkedDone = "marked-done"

@@ -32,6 +32,7 @@ const (
 	WaitWatching   = "watching"
 	WaitWaiting    = "waiting"
 	WaitHappened   = "happened"
+	WaitLooking    = "looking"
 	WaitConfirming = "confirming"
 )
 
@@ -110,10 +111,29 @@ func (waitKind) On(c StepCtx, p StepPhase, e StepEvent) Next {
 		}
 	}
 	switch e.Kind {
+	case StepLookAsked:
+		// You asked for a look now, and ws is looking (its commands may
+		// take a minute each): ws's until what it finds is in.
+		if p.Name == WaitConfirming || p.Name == WaitLooking || !st.Step.Watched() {
+			return Next{}
+		}
+		looking := StepPhase{Name: WaitLooking, Yield: busyYield(c.Now.Add(confirmWithin)), By: e.By}
+		return Next{Phase: &looking}
 	case StepLooked:
 		met := len(e.Results) > 0
 		for _, r := range e.Results {
 			met = met && r.Result == CheckMet
+		}
+		if p.Name == WaitLooking && !met {
+			// The look you asked for found it not there yet: where it
+			// rested, and yours with why if it can't be looked at.
+			rest := (waitKind{}).Adopt(c)
+			if cant := cantTell(e.Results); cant != "" && rest.Name == WaitWatching {
+				rest = StepPhase{Name: WaitToDo, Yield: doYou}
+				return Next{Phase: &rest, Effects: []Effect{{Kind: EffectAsk, Verb: TaskDo, Options: []string{WaitDone, ChecksPass},
+					Text: fmt.Sprintf("Step %d is watched, and ws can't look at what it watches for: %s. Mark done once it has happened, or pass as is.", st.N, cant)}}}
+			}
+			return Next{Phase: &rest}
 		}
 		if p.Name == WaitConfirming {
 			// You marked it done, and ws looked first.
@@ -161,6 +181,11 @@ func (waitKind) On(c StepCtx, p StepPhase, e StepEvent) Next {
 		}
 		return Next{Exit: x}
 	case StepRestarted:
+		if p.Name == WaitLooking {
+			// The look you asked for went with the daemon before this
+			// one: where it rested.
+			return Next{Phase: ptr((waitKind{}).Adopt(c))}
+		}
 		if p.Name == WaitConfirming {
 			// The look it waits on went with the daemon before this one:
 			// look again.
@@ -173,6 +198,8 @@ func (waitKind) On(c StepCtx, p StepPhase, e StepEvent) Next {
 		case p.Name == WaitWaiting && (e.Landed || !p.Since.IsZero() && e.Now.Sub(p.Since) >= StaleWait):
 			yours := StepPhase{Name: WaitHappened, Yield: askYou, Since: p.Since}
 			return Next{Phase: &yours}
+		case p.Name == WaitLooking && e.Now.After(p.Yield.Until):
+			return Next{Phase: ptr((waitKind{}).Adopt(c))}
 		case p.Name == WaitConfirming && e.Now.After(p.Yield.Until):
 			// The look it waits on was lost (ws went while it ran): look
 			// again, with as long to do it.
