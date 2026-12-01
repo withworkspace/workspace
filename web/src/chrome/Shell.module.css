@@ -3,9 +3,10 @@
 
 @layer ui {
   .shell {
-    /* How far a card is set in from the window's edges, and from the foot
-       when there is one. */
-    --shell-inset: 12px;
+    /* How far a card is set in from the window's edges, from the page,
+       and from the foot when there is one: one gutter, all round, so the
+       cards keep one rhythm with each other and with the foot. */
+    --shell-inset: 10px;
     --shell-bottom: var(--shell-inset);
     /* The sidebar's column: its card's width and the inset before it. */
     --shell-side: calc(232px + var(--shell-inset));
@@ -118,6 +119,11 @@
     transform: none;
   }
 
+  /* The drawer's over the page: lifted off it. */
+  .narrow .side > * {
+    box-shadow: var(--shadow-lg);
+  }
+
   /* What's behind the open drawer: dimmed, and a press on it closes the
      drawer. */
   .scrim {
@@ -128,13 +134,12 @@
     animation: global(fade) var(--fast) var(--ease);
   }
 
-  /* With a foot, the sidebar's card comes nearly down to it. What's fixed
+  /* With a foot, the cards end a gutter above it. What's fixed
      to the window's bottom (toasts) reads --foot-height to stand clear of
      it, and what's sized to the window's height in a page (a side that
      sticks, as tall as the page) reads --page-height in the window's
      place: the room the page has, which the foot takes some of. */
   .footed {
-    --shell-bottom: 4px;
     --foot-height: 30px;
     --page-height: calc(100dvh - var(--foot-height) - var(--below-room));
   }
