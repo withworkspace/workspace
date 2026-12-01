@@ -552,3 +552,91 @@ func TestPRStep_RepliesArePostedBehind(t *testing.T) {
 		t.Errorf("left in the outbox: %+v", left)
 	}
 }
+
+// GitHub lists a commit's checks a few seconds after it's pushed. A pull
+// request ws opened, looked at before they are, isn't ready to merge for
+// having none: it waits on GitHub, which ws keeps looking at, until its
+// checks are listed, or its head's been there long enough that it has
+// none. The same goes for a head pushed to it since; not for one that
+// was there before ws first looked.
+func TestPRStep_NoChecksListedYet(t *testing.T) {
+	w, _, _ := prFixture(t)
+	at := time.Date(2026, 12, 1, 9, 41, 34, 0, time.UTC)
+	w.opts.Now = func() time.Time { return at }
+	waits := func() bool { return WaitsOnGitHub(mustLoad(t, w, "cache")) }
+	shown := func(head, checks string) mission.Headline {
+		t.Helper()
+		pr := &github.PR{Number: 5, HeadRefName: "one", State: "OPEN", Mergeable: "MERGEABLE", MergeState: "CLEAN", HeadRefOid: head, StatusRollup: checks}
+		return headlineWith(t, w, PRIndex{"frontend": repoPRs{open: map[string]*github.PR{"one": pr}}})
+	}
+	const unlisted = "frontend#5: GitHub hasn't listed checks for its latest commit yet · nothing for you to do"
+
+	// Opened by ws, and read by a page before the watch has looked.
+	w.Missions.SeePR("cache", "frontend/one", mission.OpenedPR(5, false, at))
+	w.Restarted() // its step's phase is kept from here
+	if h := shown("a1", ""); h.Kind != mission.KindWaitingOn || h.Text != unlisted {
+		t.Errorf("opened, a page's read: %+v", h)
+	}
+	// Three seconds on GitHub says it merges cleanly, and lists no checks.
+	at = at.Add(3 * time.Second)
+	watchPR(t, w, github.PR{State: "OPEN", Mergeable: "MERGEABLE", MergeState: "CLEAN", HeadRefOid: "a1"})
+	if p := phaseOf(t, w, 1); p.Name != mission.PRStepOpen || !waits() {
+		t.Fatalf("no checks listed yet: %+v, waits on GitHub %v", p, waits())
+	}
+	if h := shown("a1", ""); h.Court == mission.CourtYou || h.Text != unlisted || h.Action.Verb == mission.VerbMerge {
+		t.Errorf("no checks listed yet: %+v", h)
+	}
+	// Listed, they're running; passed, it's yours to merge.
+	at = at.Add(30 * time.Second)
+	watchPR(t, w, github.PR{State: "OPEN", Mergeable: "MERGEABLE", HeadRefOid: "a1", StatusRollup: "pending"})
+	if h := shown("a1", "pending"); h.Kind != mission.KindChecksRunning {
+		t.Errorf("checks listed: %+v", h)
+	}
+	at = at.Add(5 * time.Minute)
+	watchPR(t, w, github.PR{State: "OPEN", Mergeable: "MERGEABLE", HeadRefOid: "a1", StatusRollup: "success"})
+	if p, h := phaseOf(t, w, 1), shown("a1", "success"); p.Name != mission.PRStepReady || h.Kind != mission.KindMerge || h.Text != "frontend#5 is ready to merge: checks pass, no review needed" {
+		t.Fatalf("checks passed: %+v, %+v", p, h)
+	}
+
+	// A commit pushed to it: its checks aren't listed at once either, as
+	// a page reads it before the watch does, and as the watch sees it.
+	if h := shown("b2", ""); h.Text != unlisted {
+		t.Errorf("a new head, a page's read: %+v", h)
+	}
+	watchPR(t, w, github.PR{State: "OPEN", Mergeable: "MERGEABLE", HeadRefOid: "b2"})
+	if p, h := phaseOf(t, w, 1), shown("b2", ""); p.Name != mission.PRStepOpen || !waits() || h.Text != unlisted {
+		t.Fatalf("a new head: %+v, waits on GitHub %v, %+v", p, waits(), h)
+	}
+	// Still none a minute on: it has none, and it's yours.
+	at = at.Add(mission.ChecksListedWithin)
+	watchPR(t, w, github.PR{State: "OPEN", Mergeable: "MERGEABLE", HeadRefOid: "b2"})
+	if p, h := phaseOf(t, w, 1), shown("b2", ""); p.Name != mission.PRStepReady || waits() || h.Text != "frontend#5 is ready to merge: no review or checks needed" {
+		t.Fatalf("none after a minute: %+v, waits on GitHub %v, %+v", p, waits(), h)
+	}
+
+	// One that was there before ws looked: how new its head is isn't
+	// known, and no checks is taken as none.
+	w.Missions.SeePR("cache", "frontend/one", mission.SeenPR{Number: 6, Asked: true})
+	for _, c := range []struct {
+		why  string
+		prev *mission.SeenPR
+		want bool
+	}{
+		{"never seen", nil, false},
+		{"another pull request's", &mission.SeenPR{Number: 4, Head: "a1", HeadAt: at.Format(time.RFC3339)}, false},
+		{"seen by a ws that kept no head", &mission.SeenPR{Number: 5, Asked: true}, false},
+		{"opened by ws", &mission.SeenPR{Number: 5, HeadAt: at.Format(time.RFC3339)}, true},
+		{"its head moved", &mission.SeenPR{Number: 5, Head: "a1"}, true},
+		{"its head a minute old", &mission.SeenPR{Number: 5, Head: "b2", HeadAt: at.Add(-mission.ChecksListedWithin).Format(time.RFC3339)}, false},
+	} {
+		if got := (mission.SeenPR{Number: 5}).WithHead(c.prev, "b2", true, at); got.Unlisted != c.want || got.Head != "b2" {
+			t.Errorf("%s: %+v", c.why, got)
+		}
+		if got := (mission.SeenPR{Number: 5, Checks: "pending"}).WithHead(c.prev, "b2", true, at); got.Unlisted {
+			t.Errorf("%s, with checks: %+v", c.why, got)
+		}
+		if got := (mission.SeenPR{Number: 5, Merged: true}).WithHead(c.prev, "b2", false, at); got.Unlisted {
+			t.Errorf("%s, merged: %+v", c.why, got)
+		}
+	}
+}

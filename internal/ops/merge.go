@@ -614,7 +614,8 @@ func (w *Workspace) mergeAtStep(m *mission.Mission, capsule string, kept *github
 		return out, true, refused("draft", "%s is a draft: mark it ready for review first", ref)
 	}
 	if held, wait := mission.MergeHeld(mission.PRFacts{Ref: ref, Review: kept.ReviewDecision, Checks: kept.StatusRollup,
-		Conflict: kept.Mergeable == "CONFLICTING", MergeUnknown: kept.Mergeable == "UNKNOWN", Blocked: kept.MergeState == "BLOCKED"}); held != "" {
+		Conflict: kept.Mergeable == "CONFLICTING", MergeUnknown: kept.Mergeable == "UNKNOWN", Blocked: kept.MergeState == "BLOCKED",
+		Unlisted: kept.StatusRollup == "" && seenOf(m, capsule).ChecksUnlisted(kept.Number, kept.HeadRefOid)}); held != "" {
 		if wait {
 			return out, true, refused("not-ready", "%s cannot merge yet: %s. Use Merge when ready to merge once it can", ref, aboutIt(strings.TrimSuffix(held, " · nothing for you to do"), ref))
 		}

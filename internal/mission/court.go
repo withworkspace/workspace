@@ -249,6 +249,10 @@ type PRFacts struct {
 	// since. No review and no checks, of such a one, is nothing known, not
 	// a pull request that needs neither.
 	Unasked bool
+	// Unlisted: it has no checks, and its head commit is too new for
+	// that to mean it has none (SeenPR.Unlisted): GitHub hasn't listed
+	// them yet.
+	Unlisted bool
 	// AutoMerge: it's set to merge by itself once it's ready.
 	AutoMerge bool
 }
@@ -1343,6 +1347,12 @@ func prHeadline(pr PRFacts) Headline {
 		// not yours to merge until GitHub has said.
 		h.Yield, h.Kind, h.Label = outsideYield("GitHub"), KindWaitingOn, "⧗ waiting"
 		h.Text = pr.Ref + ": GitHub is checking for conflicts · nothing for you to do"
+	case pr.Unlisted && pr.Checks == "":
+		// Nothing else holds it up, and it has no checks, but its head
+		// is only just there: its checks may not be listed yet, and it's
+		// not yours to merge until they'd have been.
+		h.Yield, h.Kind, h.Label = outsideYield("GitHub"), KindWaitingOn, "⧗ waiting"
+		h.Text = pr.Ref + ": GitHub hasn't listed checks for its latest commit yet · nothing for you to do"
 	default:
 		h.Yield, h.Kind, h.Label = doYou, KindMerge, "✓ merge"
 		var why string
