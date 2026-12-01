@@ -56,6 +56,10 @@ const (
 	StepAnswered = "answered"
 	// StepLanded: the step's capsule (Text, repo/name) landed.
 	StepLanded = "landed"
+	// StepLandAsked: you asked for the step's capsule (Text, repo/name)
+	// to be landed, and ws is landing it. StepLandFailed: it wasn't.
+	StepLandAsked  = "land-asked"
+	StepLandFailed = "land-failed"
 	// StepPlannerAsked: the planner was asked, in the conversation Text.
 	// StepPlannerFailed: it couldn't be (Text says why).
 	StepPlannerAsked  = "planner-asked"

@@ -3,6 +3,7 @@ package mission
 import (
 	"fmt"
 	"strings"
+	"time"
 )
 
 // A step that's yours, as a machine: Review (look at what the steps
@@ -19,10 +20,31 @@ import (
 //	accepted (your review approved what it looks at, ws mission accept)
 //	                            → passed
 //	its capsule landed (Land)   → passed
+//
+// A Land step has one more: landing, from your asking for its capsule to
+// be landed until it has (passed) or couldn't be (asked again). It's
+// ws's then, not yours.
 type yoursKind struct{}
 
-// YoursAsked is the one phase of a step that's yours.
-const YoursAsked = "asked"
+// The phases of a step that's yours: asked, and for a Land step, landing.
+const (
+	YoursAsked   = "asked"
+	YoursLanding = "landing"
+)
+
+// landWithin is how long a landing may take: its fetch, rebase, checks
+// and push.
+var landWithin = 10 * time.Minute
+
+// Landing is the capsule (repo/name) of a Land step that ws is landing
+// now, as you asked: "" when it isn't, or the landing's past its time.
+func (st StageState) Landing(now time.Time) string {
+	p := st.Phase()
+	if p == nil || p.Name != YoursLanding || st.Step == nil || st.Step.Type != StepLand || now.After(p.Yield.Until) {
+		return ""
+	}
+	return p.Text
+}
 
 func yoursPhase(st StageState) StepPhase {
 	p := StepPhase{Name: YoursAsked, Yield: lookYou}
@@ -76,6 +98,22 @@ func (yoursKind) On(c StepCtx, p StepPhase, e StepEvent) Next {
 			return Next{}
 		}
 		return Next{Exit: &StepExit{By: "you", Why: e.Text + " landed", Plain: true}}
+	case StepLandAsked:
+		if st.Step.Type != StepLand || p.Name == YoursLanding {
+			return Next{}
+		}
+		landing := StepPhase{Name: YoursLanding, Yield: busyYield(c.Now.Add(landWithin)), By: e.By, Text: e.Text}
+		return Next{Phase: &landing}
+	case StepLandFailed, StepRestarted:
+		// It wasn't landed (whoever asked was told why), or the landing
+		// went with the daemon before this one: yours again.
+		if p.Name == YoursLanding {
+			return Next{Phase: ptr(yoursPhase(st))}
+		}
+	case StepTick:
+		if p.Name == YoursLanding && e.Now.After(p.Yield.Until) {
+			return Next{Phase: ptr(yoursPhase(st))}
+		}
 	case StepAnswered:
 		task := 0
 		asked := &Asked{By: RoleOrchestrator}

@@ -385,21 +385,52 @@ func (w *Workspace) stepBegan(m *mission.Mission, n int) time.Time {
 // passOnLand passes the Land step a mission is at, once its capsule in
 // the step's repo has landed.
 func (w *Workspace) passOnLand(slug, repo, name string) {
+	cur, ok := w.landStep(slug, repo, name)
+	if !ok {
+		return
+	}
+	_, err := w.advance(slug, cur.N, mission.StepEvent{Kind: mission.StepLanded, Text: repo + "/" + name}, AsYou)
+	w.stepFailed(slug, cur.N, "pass", err)
+}
+
+// landStep is the Land step a mission is at, when the capsule is the one
+// it lands.
+func (w *Workspace) landStep(slug, repo, name string) (mission.StageState, bool) {
 	m, err := w.Missions.Load(slug)
 	if err != nil {
-		return
+		return mission.StageState{}, false
 	}
 	cur, ok := currentStep(w.Missions, m)
 	if !ok || cur.Step.Type != mission.StepLand {
-		return
+		return cur, false
 	}
 	if at := cur.Step.Capsule; at != "" && at != repo && at != repo+"/"+name {
 		if r, ok := w.WS().ResolveAlias(at); !ok || r != repo {
-			return
+			return cur, false
 		}
 	}
-	_, err = w.advance(slug, cur.N, mission.StepEvent{Kind: mission.StepLanded, Text: repo + "/" + name}, AsYou)
-	w.stepFailed(slug, cur.N, "pass", err)
+	return cur, true
+}
+
+// landingAt marks the Land step a mission is at as landing the capsule,
+// for by, while ws lands it: ws's, not yours, from the press. What it
+// returns says how it came out: not passed (the landing failed, or
+// couldn't be recorded), it's yours again.
+func (w *Workspace) landingAt(slug, repo, name string, by Actor) func(passed bool) {
+	cur, ok := w.landStep(slug, repo, name)
+	if !ok {
+		return func(bool) {}
+	}
+	if _, err := w.advance(slug, cur.N, mission.StepEvent{Kind: mission.StepLandAsked, Text: repo + "/" + name}, by); err != nil {
+		return func(bool) {}
+	}
+	return func(passed bool) {
+		if passed {
+			return
+		}
+		_, err := w.advance(slug, cur.N, mission.StepEvent{Kind: mission.StepLandFailed}, AsWS)
+		w.stepFailed(slug, cur.N, "say its landing didn't go through at", err)
+	}
 }
 
 // tryPassStep passes step n of the plan, when the mission's at it and

@@ -4,6 +4,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 )
 
 // yoursAt is a mission at step 2 of a plan, the step given (a Review, a
@@ -128,5 +129,62 @@ func TestYoursKind_On(t *testing.T) {
 		if next.Said != c.said {
 			t.Errorf("%s: said %q, want %q", c.name, next.Said, c.said)
 		}
+	}
+}
+
+// A Land step is ws's from your asking for its capsule to be landed
+// until it has, or couldn't be: landing, not yours to land, with the
+// mission reading so; then passed, or yours again.
+func TestYoursKind_Landing(t *testing.T) {
+	now := time.Date(2026, 11, 30, 12, 0, 0, 0, time.UTC)
+	m, st := yoursAt(t, stepLand)
+	c := StepCtx{M: m, Step: st, Now: now}
+	asked := yoursPhase(st)
+	next := yoursKind{}.On(c, asked, StepEvent{Kind: StepLandAsked, By: "you", Text: "records/fix"})
+	if p := next.Phase; p == nil || p.Name != YoursLanding || p.Yield.Kind != YieldBusy || p.Text != "records/fix" || p.By != "you" || !p.Yield.Until.Equal(now.Add(landWithin)) {
+		t.Fatalf("asked to land: %+v", next.Phase)
+	}
+	landing := *next.Phase
+	for _, e := range []StepEvent{{Kind: StepLandAsked, By: "you", Text: "records/fix"}, {Kind: StepTick, Now: now.Add(time.Minute)}} {
+		if got := (yoursKind{}).On(c, landing, e); !got.Unhandled() {
+			t.Errorf("%s while landing: %+v", e.Kind, got)
+		}
+	}
+	for _, e := range []StepEvent{{Kind: StepLandFailed}, {Kind: StepRestarted}, {Kind: StepTick, Now: now.Add(landWithin + time.Second)}} {
+		if got := (yoursKind{}).On(c, landing, e); got.Phase == nil || got.Phase.Name != YoursAsked || got.Phase.Yield.Kind != YieldDo {
+			t.Errorf("%s while landing: %+v", e.Kind, got.Phase)
+		}
+	}
+	if got := (yoursKind{}).On(c, landing, StepEvent{Kind: StepLanded, Text: "records/fix"}); got.Exit == nil || got.Exit.By != "you" {
+		t.Errorf("landed: %+v", got)
+	}
+	if got := (yoursKind{}).On(c, asked, StepEvent{Kind: StepLandFailed}); !got.Unhandled() {
+		t.Errorf("not landed, when it wasn't landing: %+v", got)
+	}
+	rm, rst := yoursAt(t, stepReview)
+	if got := (yoursKind{}).On(StepCtx{M: rm, Step: rst, Now: now}, yoursPhase(rst), StepEvent{Kind: StepLandAsked, Text: "records/fix"}); !got.Unhandled() {
+		t.Errorf("asked to land at a Review: %+v", got)
+	}
+
+	// The mission reads as ws's while it lands, and as yours once the
+	// landing's past its time.
+	started := now.Add(-time.Hour)
+	recordFor(m, m.Plan.Stages(), m.Plan.Stages()[0]).Accepted = &started
+	r := recordFor(m, m.Plan.Stages(), st.Stage)
+	landing.Epoch, landing.Since = 2, now
+	r.Started, r.Phase = &started, &landing
+	m.Capsules = []Capsule{{Repo: "records", Name: "fix"}}
+	m.Tasks = []Task{{N: 1, Kind: TaskYours, Verb: TaskLand, Step: 2, Text: "Step 2 is yours: land records/fix.", By: "ws", At: started}}
+	s := Snapshot{M: m, State: Active, Now: now, Direct: []DirectFacts{{Capsule: "records/fix", Branch: "main", Ahead: 1, Approved: true}}}
+	hs := Resolve(s)
+	if hs[0].Text != "Landing records/fix" || hs[0].Court != CourtAgent || slices.ContainsFunc(hs, func(h Headline) bool { return h.Court == CourtYou }) {
+		t.Errorf("while landing it reads %q (%s), with %v", hs[0].Text, hs[0].Court, kindStrings(kindsOf(hs)))
+	}
+	if mc := MachineOf(s); len(mc.Problems) != 0 {
+		t.Errorf("while landing: %+v", mc.Problems)
+	}
+	s.Now = now.Add(landWithin + time.Minute)
+	if h := Resolve(s)[0]; h.Court != CourtYou {
+		t.Errorf("past its time it reads %q (%s)", h.Text, h.Court)
 	}
 }

@@ -634,8 +634,22 @@ func (s Snapshot) Headlines() []Headline {
 	// Each task of yours, oldest first: the queue. A question crew you
 	// asked are answering is theirs for now.
 	answering := slices.ContainsFunc(slices.Concat(working, starting), func(c Crew) bool { return c.Role == RoleAnswer })
+	// A Land step whose capsule ws is landing, as you asked: ws's until
+	// it has, or it comes back to you with why not.
+	landing, landingAt := "", 0
+	if st, ok := s.currentStep(); ok {
+		if c := st.Landing(s.now()); c != "" {
+			landing, landingAt = c, st.N
+			p := st.Phase()
+			add(Headline{Yield: p.Yield, Path: stepPath(st.N, "landing"), Kind: KindMovingOn, Label: "… landing", By: "ws", Since: p.Since,
+				Text: "Landing " + c, Action: Action{Label: "nothing to do"}})
+		}
+	}
 	for _, t := range m.Tasks {
 		if answering && t.Question() {
+			continue
+		}
+		if landing != "" && t.Step == landingAt && t.Verb == TaskLand {
 			continue
 		}
 		if t.Verb == TaskReview && t.Step > 0 {
@@ -904,7 +918,7 @@ func (s Snapshot) Headlines() []Headline {
 	// once crew are out of them. One back for re-review says so already.
 	for _, d := range s.Direct {
 		again := slices.ContainsFunc(s.ReReview, func(rr ReReview) bool { return rr.Capsule == d.Capsule })
-		if d.Ahead == 0 || busyIn[d.Capsule] || crewStep || again || s.State == Parked {
+		if d.Ahead == 0 || busyIn[d.Capsule] || crewStep || again || s.State == Parked || d.Capsule == landing {
 			continue
 		}
 		h := landHeadline(d)
