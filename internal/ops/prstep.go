@@ -421,6 +421,15 @@ func (w *Workspace) MarkReady(slug, capsule string, by Actor) (string, error) {
 	if gh == nil {
 		return "", refused("no-github", "could not mark the pull request ready: no GitHub access")
 	}
+	// The step's, for the moment GitHub takes: ws's, marking it ready,
+	// then where it stands (waiting for review; or as it was, if GitHub
+	// wouldn't).
+	if _, err := w.advance(m.Slug, cur.N, mission.StepEvent{Kind: mission.StepReadyAsked, Text: fmt.Sprintf("%s#%d", repo, seen.Number)}, by); err == nil {
+		defer func() {
+			_, err := w.advance(m.Slug, cur.N, mission.StepEvent{Kind: mission.StepSettled}, AsWS)
+			w.stepFailed(m.Slug, cur.N, "say its pull request was marked ready at", err)
+		}()
+	}
 	if err := gh.MarkReady(w.WS().RemoteOf(repo).Owner, w.WS().RemoteOf(repo).Name, seen.Number); err != nil {
 		return "", err
 	}

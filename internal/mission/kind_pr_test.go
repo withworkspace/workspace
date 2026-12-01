@@ -160,6 +160,22 @@ func TestPRKind(t *testing.T) {
 		t.Errorf("not merged, when it wasn't merging: %+v", next)
 	}
 
+	// Its draft being marked ready is ws's for the moment GitHub takes,
+	// then where it stands.
+	draft := at(seen(SeenPR{Number: 5, Asked: true, Draft: true, Checks: "success"}))
+	marking := (prKind{}).On(draft, prRests(draft), StepEvent{Kind: StepReadyAsked, By: "you", Text: "api#5"})
+	if p := marking.Phase; p == nil || p.Name != PRStepReadying || p.Yield.Kind != YieldBusy || p.Text != "api#5" || !p.Yield.Until.Equal(now.Add(prReadyWithin)) {
+		t.Fatalf("asked to mark it ready: %+v", marking.Phase)
+	}
+	if next := (prKind{}).On(draft, *marking.Phase, StepEvent{Kind: StepMoved}); !next.Unhandled() {
+		t.Errorf("moved while marking ready: %+v", next)
+	}
+	for _, e := range []StepEvent{{Kind: StepSettled}, {Kind: StepRestarted}, {Kind: StepTick, Now: now.Add(prReadyWithin + time.Second)}} {
+		if next := (prKind{}).On(draft, *marking.Phase, e); next.Phase == nil || next.Phase.Name != prRests(draft).Name {
+			t.Errorf("%s while marking ready: %+v", e.Kind, next.Phase)
+		}
+	}
+
 	// The most pressing of several pull requests' standings is its.
 	two := at(func(m *Mission) {
 		m.Capsules[0].SeenPR, m.Capsules[1].SeenPR = &SeenPR{Number: 5, Checks: "pending"}, &SeenPR{Number: 9, Checks: "failure"}

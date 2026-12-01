@@ -97,6 +97,10 @@ const (
 	// StepMergeFailed: it wasn't (Text says why).
 	StepMergeAsked  = "merge-asked"
 	StepMergeFailed = "merge-failed"
+	// StepReadyAsked: the step's draft pull request (Text, repo#N) is
+	// being marked ready for review, as By asked. What comes of it is a
+	// StepSettled.
+	StepReadyAsked = "ready-asked"
 	// StepPassed: it's done, by what happened at it (its checks met, its
 	// verifier's bundle showing them, every run of it done): Text says
 	// what, By for whom it's recorded.

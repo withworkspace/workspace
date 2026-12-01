@@ -903,6 +903,12 @@ func (s Snapshot) Headlines() []Headline {
 				Text: "Merging " + pr.Ref, Action: Action{Label: "nothing to do"}})
 			continue
 		}
+		if st, ok := s.currentStep(); ok && st.ReadyingPR(s.now()) == pr.Ref {
+			p := st.Phase()
+			add(Headline{Yield: p.Yield, Path: s.capsulePath(pr.Capsule, "pr"), Kind: KindMovingOn, Label: "… marking ready", By: "ws", Since: p.Since,
+				Text: "Marking " + pr.Ref + " ready for review", Action: Action{Label: "nothing to do"}})
+			continue
+		}
 		if s.orchestrating() && prWork(h.Kind) {
 			// What's to be put right on a pull request (red checks,
 			// changes asked for, a conflict) goes to the orchestrator

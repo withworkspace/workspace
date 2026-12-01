@@ -23,6 +23,7 @@ import (
 //	ready        it's ready to merge: yours
 //	merging      you asked for it to be merged, and ws is having GitHub
 //	             merge it
+//	readying     its draft is being marked ready for review
 //	yours        ws asked you something of it (it couldn't be opened, a
 //	             review's wanted first, a draft is green)
 //
@@ -43,6 +44,7 @@ const (
 	PRStepDeciding = "deciding"
 	PRStepReady    = "ready"
 	PRStepMerging  = "merging"
+	PRStepReadying = "readying"
 	PRStepYours    = "yours"
 )
 
@@ -52,7 +54,18 @@ var (
 	prOpenWithin  = 5 * time.Minute
 	prWriteWithin = 20 * time.Minute
 	prMergeWithin = 5 * time.Minute
+	prReadyWithin = 2 * time.Minute
 )
+
+// ReadyingPR is the draft pull request (repo#N) the step's having marked
+// ready for review now: "" when it isn't, or that's past its time.
+func (st StageState) ReadyingPR(now time.Time) string {
+	p := st.Phase()
+	if p == nil || p.Name != PRStepReadying || st.Step == nil || st.Step.Type != StepOpenPR || now.After(p.Yield.Until) {
+		return ""
+	}
+	return p.Text
+}
 
 // MergingPR is the pull request (repo#N) the step's being merged at now,
 // as you asked: "" when it isn't, or the merge is past the time it had.
@@ -175,7 +188,7 @@ func (prKind) On(c StepCtx, p StepPhase, e StepEvent) Next {
 		// Something around it moved. While ws is opening it, or having
 		// it merged, that's what it waits on; else it's where it now
 		// rests.
-		if p.Name == PRStepOpening || p.Name == PRStepMerging {
+		if p.Name == PRStepOpening || p.Name == PRStepMerging || p.Name == PRStepReadying {
 			return Next{}
 		}
 		rests := prRests(c)
@@ -188,6 +201,14 @@ func (prKind) On(c StepCtx, p StepPhase, e StepEvent) Next {
 	case StepPROpened:
 		// ws has opened it, or tried: where that leaves it.
 		return to(p, prRests(c))
+	case StepReadyAsked:
+		// Its draft's being marked ready for review: ws's, for the
+		// moment GitHub takes.
+		if p.Name == PRStepOpening || p.Name == PRStepMerging || p.Name == PRStepReadying {
+			return Next{}
+		}
+		readying := StepPhase{Name: PRStepReadying, Yield: busyYield(c.Now.Add(prReadyWithin)), By: e.By, Text: e.Text}
+		return Next{Phase: &readying}
 	case StepMergeAsked:
 		// Yours to ask, and from then ws's: GitHub is asked behind, and
 		// what comes of it comes back (its merge, or why not).
@@ -209,7 +230,7 @@ func (prKind) On(c StepCtx, p StepPhase, e StepEvent) Next {
 	case StepSettled:
 		// What ws was having done to it is over, and it hasn't merged
 		// (it's in its base's merge queue): where it stands.
-		if p.Name == PRStepMerging {
+		if p.Name == PRStepMerging || p.Name == PRStepReadying {
 			return to(p, prRests(c))
 		}
 	case StepPRMerged:
@@ -233,12 +254,14 @@ func (prKind) On(c StepCtx, p StepPhase, e StepEvent) Next {
 			// starts takes it up: it waits on that, for the time it has.
 			return Next{}
 		}
-		return to(p, prRests(c))
+		return to(p, prRests(c)) // marking it ready went with the daemon before
 	case StepTick:
 		if p.Yield.Until.IsZero() || !e.Now.After(p.Yield.Until) {
 			return Next{}
 		}
 		switch p.Name {
+		case PRStepReadying:
+			return to(p, prRests(c))
 		case PRStepMerging:
 			// Nothing came of asking for it to be merged, in the time it
 			// had: where it stands, with that said.
