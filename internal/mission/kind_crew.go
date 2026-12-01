@@ -319,6 +319,14 @@ func (k crewKind) On(c StepCtx, p StepPhase, e StepEvent) Next {
 			return k.verified(c, p, *e.Checked)
 		}
 		return k.checked(c, p, *e.Checked)
+	case StepChecksFailed:
+		// ws couldn't check it, and nothing's running that will: without
+		// this it would read as being checked for as long as its crew's
+		// done stood. Yours, with why: to have it checked again, or pass
+		// it as it is.
+		why := strings.TrimSuffix(strings.TrimSpace(e.Text), ".")
+		return Next{Phase: ptr(crewPhase(CrewStepYours, "", time.Time{})), Effects: []Effect{{Kind: EffectAsk, Verb: TaskChecks, Options: []string{ChecksAgain, ChecksPass},
+			Text: fmt.Sprintf("Step %d's checks couldn't be run: %s. Check it again, or pass it as it is.", n, why)}}}
 	case StepTurnEnded:
 		if e.Settles {
 			// Its checks came round met while its crew were in a turn:
@@ -440,6 +448,13 @@ func (k crewKind) On(c StepCtx, p StepPhase, e StepEvent) Next {
 			// step has passed (which closes it): one that couldn't be
 			// passed is still yours to pass, with why it couldn't.
 			return Next{Effects: []Effect{answered(true)}, Exit: &StepExit{By: e.By, Why: "passed by the user, checks as they were", After: []Effect{acted}}}
+		case t.Verb == TaskChecks && is(ChecksAgain):
+			// Checked again, where there's a done of its crew's still to
+			// check: what the checks come to says what follows.
+			if _, id, ok := c.M.UncheckedDone(""); ok {
+				return Next{Effects: []Effect{answered(false), {Kind: EffectRunChecks, Who: id}, acted}}
+			}
+			return Next{Effects: []Effect{acted}, Said: fmt.Sprintf("step %d has nothing to check: its crew report done to have it checked", n)}
 		case t.Verb == TaskChecks && is(ChecksSendBack):
 			return Next{Effects: []Effect{answered(false), {Kind: EffectSendBack, By: e.By}, acted}}
 		case t.Verb == TaskTime && is(TimeMore):

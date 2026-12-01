@@ -324,6 +324,9 @@ func (d *daemon) watchWaitsLoop(logf func(string, ...any), stop <-chan struct{})
 			for _, said := range d.w.CheckWaits() {
 				logf("waits: %s", said)
 			}
+			for _, slug := range d.w.TakeMissed() {
+				logf("the orchestrator was asked for on %s and never run: running it", slug)
+			}
 		case <-told:
 			var said []string
 			said, last = d.w.CheckWaitsHeard(last)

@@ -524,3 +524,35 @@ func TestNotify_MarksTheOrchestratorAsItsAskedFor(t *testing.T) {
 		t.Errorf("off, and marked")
 	}
 }
+
+// An orchestrator asked for that no daemon took (the command that asked
+// couldn't reach one) is taken up as time passes: its event was marked
+// looked at as it was asked for, and would never be sent again.
+func TestTakeMissed(t *testing.T) {
+	w, _, _ := workFixture(t, "")
+	var asked []job.Job
+	w.opts.Jobs = JobsOf(func(j job.Job) { asked = append(asked, j) }, job.Orchestrate)
+	at := time.Now()
+	w.opts.Now = func() time.Time { return at }
+	w.Notify("cache", mission.OrchestratorEvent{Trigger: "pr"})
+	if got := w.TakeMissed(); len(got) != 0 || len(asked) != 1 {
+		t.Fatalf("within its minute: taken %v, asked %d", got, len(asked))
+	}
+	at = at.Add(orchestrateWithin + time.Second)
+	if got := w.TakeMissed(); !slices.Equal(got, []string{"cache"}) || len(asked) != 2 || asked[1].Why != "restarted" {
+		t.Fatalf("past its minute: taken %v, asked %+v", got, asked)
+	}
+	// One a daemon took is marked for as long as a run may be, from when
+	// it starts: that isn't one that was missed.
+	run, _ := w.Missions.StartOrchestrating("cache", "c1 (done)", time.Hour)
+	at = at.Add(2 * time.Hour)
+	if got := w.TakeMissed(); len(got) != 0 {
+		t.Errorf("a run a daemon took, taken again: %v", got)
+	}
+	if err := w.Missions.OrchestratingFrom("cache", run.Since, time.Minute); err != nil {
+		t.Fatal(err)
+	}
+	if r := mustLoad(t, w, "cache").Orchestrating; r == nil || time.Until(r.Until) > time.Minute || time.Until(r.Until) < 50*time.Second {
+		t.Errorf("its time from when it starts = %+v", r)
+	}
+}

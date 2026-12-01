@@ -15,7 +15,6 @@ import (
 	"github.com/withworkspace/workspace/internal/harness"
 	"github.com/withworkspace/workspace/internal/job"
 	"github.com/withworkspace/workspace/internal/mission"
-	"github.com/withworkspace/workspace/internal/notification"
 	"github.com/withworkspace/workspace/internal/prompt"
 	"github.com/withworkspace/workspace/internal/runs"
 	"github.com/withworkspace/workspace/internal/spend"
@@ -102,9 +101,9 @@ func (w *Workspace) CrewDone(slug, crewID string) string {
 }
 
 // ChecksFailed says that a step's checks couldn't be run or kept (the
-// daemon's job for them failed), where they'd otherwise read as being
+// daemon's job for them failed), where it would otherwise read as being
 // checked for ever with nothing running: in the mission's log, and to
-// you, with what's to be done about it.
+// its step, whose kind makes it yours, with why.
 func (w *Workspace) ChecksFailed(slug, crewID string, err error) {
 	if err == nil || errors.Is(err, turn.ErrEnded) {
 		return // ws going while they ran: the daemon after checks it
@@ -119,13 +118,10 @@ func (w *Workspace) ChecksFailed(slug, crewID string, err error) {
 		return
 	}
 	w.stepFailed(slug, st.N, "check", err)
-	w.notify(notification.Notification{Source: notification.SourceMissions, Kind: ChecksNotRun, Attention: true, Refs: []string{slug},
-		Text: fmt.Sprintf("%s: step %d's checks couldn't be run (%v). They're run again when %s report done again, or when Workspace next starts; or pass the step yourself.", m.Title, st.N, err, crewID)})
+	if _, aerr := w.advance(slug, st.N, mission.StepEvent{Kind: mission.StepChecksFailed, Who: crewID, Text: err.Error()}, AsWS); aerr != nil {
+		w.stepFailed(slug, st.N, "say its checks couldn't be run at", aerr)
+	}
 }
-
-// ChecksNotRun is the kind of notification a step's checks that couldn't
-// be run is.
-const ChecksNotRun = "mission.checks-not-run"
 
 // RunChecks runs the checks of the step crew reported done at, and has the
 // judge judge those in words, keeps the round, and acts on it

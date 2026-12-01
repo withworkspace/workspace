@@ -56,3 +56,26 @@ func describe(e mission.OrchestratorEvent) string {
 	}
 	return e.Crew + " (" + e.Trigger + ")"
 }
+
+// TakeMissed takes up the orchestrator's runs that were asked for and
+// never taken by a daemon (the command that asked couldn't reach one):
+// still marked as asked for, past the minute they had. It's the daemon's
+// to call, as time passes. It says which missions.
+func (w *Workspace) TakeMissed() []string {
+	missions, err := w.Missions.InPlay()
+	if err != nil {
+		return nil
+	}
+	var out []string
+	for _, m := range missions {
+		r := m.Orchestrating
+		if r == nil || r.Until.Sub(r.Since) > orchestrateWithin || !w.now().After(r.Until) || !Watched(m) {
+			continue
+		}
+		logFailed(w.Missions.EndOrchestrating(m.Slug, *r))
+		if w.start(job.Job{Kind: job.Orchestrate, Mission: m.Slug, Why: "restarted"}) {
+			out = append(out, m.Slug)
+		}
+	}
+	return out
+}

@@ -135,6 +135,15 @@ func (waitKind) On(c StepCtx, p StepPhase, e StepEvent) Next {
 		if met {
 			return Next{Exit: &StepExit{By: "ws", Why: "happened: " + WaitCommands(st) + " " + metWord(st), Settled: "wait over"}}
 		}
+		if cant := cantTell(e.Results); cant != "" && p.Name == WaitWatching {
+			// What it watches for can't be looked at (its command won't
+			// run at all): watching would wait on it for ever, with
+			// nothing said. Yours, with why; ws goes on looking, and
+			// passes it if a look comes to find it met.
+			rest := StepPhase{Name: WaitToDo, Yield: doYou}
+			return Next{Phase: &rest, Effects: []Effect{{Kind: EffectAsk, Verb: TaskDo, Options: []string{WaitDone, ChecksPass},
+				Text: fmt.Sprintf("Step %d is watched, and ws can't look at what it watches for: %s. Mark done once it has happened, or pass as is.", st.N, cant)}}}
+		}
 		return Next{}
 	case StepMarkedDone:
 		note, _ := SaysDone(e.Text)
@@ -173,6 +182,17 @@ func (waitKind) On(c StepCtx, p StepPhase, e StepEvent) Next {
 		}
 	}
 	return Next{}
+}
+
+// cantTell is the first of a look's results that couldn't be told (a
+// command that couldn't be run), as its check and why: "" for none.
+func cantTell(results []CheckResult) string {
+	for _, r := range results {
+		if r.Result == CheckCantTell {
+			return fmt.Sprintf("%s (%s)", firstLine(r.Check, 120), firstLine(r.Evidence, 160))
+		}
+	}
+	return ""
 }
 
 // waitPassed is a Wait passed by someone's say: its task answered with

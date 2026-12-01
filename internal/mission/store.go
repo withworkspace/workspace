@@ -1085,6 +1085,20 @@ func (s Store) StartOrchestrating(slug, what string, d time.Duration) (Orchestra
 	return r, err
 }
 
+// OrchestratingFrom gives the orchestrator's run marked since d from now:
+// its time is from when it starts running, not from when it was asked
+// for, which may be a while before where it waits its turn behind a
+// step's checks.
+func (s Store) OrchestratingFrom(slug string, since time.Time, d time.Duration) error {
+	_, err := s.Update(slug, func(m *Mission) error {
+		if o := m.Orchestrating; o != nil && o.Since.Equal(since) {
+			o.Until = now().Add(d)
+		}
+		return nil
+	})
+	return err
+}
+
 // EndOrchestrating records that the orchestrator's run has finished,
 // unless another has started since.
 func (s Store) EndOrchestrating(slug string, r OrchestratorRun) error {

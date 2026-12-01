@@ -258,3 +258,32 @@ func TestWaitKind_Answered(t *testing.T) {
 		t.Errorf("done, to something it didn't ask: %+v", next)
 	}
 }
+
+// A watched Wait whose check can't be looked at (its command won't run
+// at all) isn't left watching for ever: it's yours, with why, asked
+// once; and a look that later finds it met still passes it.
+func TestWaitKind_ACheckThatCantBeLookedAt(t *testing.T) {
+	m, st := yoursAt(t, "Wait: It's published.\n   - on: the release workflow\n   - check: `test -f published` passes")
+	c := StepCtx{M: m, Step: st, Now: time.Date(2026, 11, 30, 12, 0, 0, 0, time.UTC)}
+	watching := waitKind{}.Enter(c).Phase
+	if watching == nil || watching.Name != WaitWatching {
+		t.Fatalf("begins in %+v", watching)
+	}
+	cant := []CheckResult{{Check: "`test -f published` passes", Result: CheckCantTell, Evidence: "no capsule to run in"}}
+	next := waitKind{}.On(c, *watching, StepEvent{Kind: StepLooked, Results: cant})
+	if next.Phase == nil || next.Phase.Name != WaitToDo || next.Phase.Yield.Kind != YieldDo || len(next.Effects) != 1 || next.Effects[0].Kind != EffectAsk ||
+		!strings.Contains(next.Effects[0].Text, "ws can't look at what it watches for: `test -f published` passes (no capsule to run in)") {
+		t.Fatalf("a look that can't tell: %+v, doing %+v", next.Phase, next.Effects)
+	}
+	if again := (waitKind{}).On(c, *next.Phase, StepEvent{Kind: StepLooked, Results: cant}); !again.Unhandled() {
+		t.Errorf("looked at again, yours already: %+v", again)
+	}
+	unmet := []CheckResult{{Check: "`test -f published` passes", Result: CheckUnmet, Evidence: "exit 1"}}
+	if not := (waitKind{}).On(c, *watching, StepEvent{Kind: StepLooked, Results: unmet}); !not.Unhandled() {
+		t.Errorf("not yet, while watching: %+v", not)
+	}
+	met := []CheckResult{{Check: "`test -f published` passes", Result: CheckMet}}
+	if passed := (waitKind{}).On(c, *next.Phase, StepEvent{Kind: StepLooked, Results: met}); passed.Exit == nil || passed.Exit.By != "ws" {
+		t.Errorf("met, once yours: %+v", passed)
+	}
+}

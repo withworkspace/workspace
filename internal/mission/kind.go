@@ -124,6 +124,9 @@ const (
 	// StepPassFailed: ws tried to pass it, as its kind said, and
 	// couldn't: Text says why.
 	StepPassFailed = "pass-failed"
+	// StepChecksFailed: ws couldn't run its checks, or keep what they
+	// came to (Text says why), for the done of its crew Who.
+	StepChecksFailed = "checks-failed"
 )
 
 // StepEvent is something that happened at a step.

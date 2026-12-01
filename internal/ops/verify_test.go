@@ -12,7 +12,6 @@ import (
 	"github.com/withworkspace/workspace/internal/crew"
 	"github.com/withworkspace/workspace/internal/job"
 	"github.com/withworkspace/workspace/internal/mission"
-	"github.com/withworkspace/workspace/internal/notification"
 	"github.com/withworkspace/workspace/internal/turn"
 )
 
@@ -356,25 +355,37 @@ func TestVerify_AgainThatCantStartAsksYou(t *testing.T) {
 	}
 }
 
-// Checks the daemon's job couldn't run or keep are said: in the mission's
-// log, and to you, where the step would read as being checked for ever.
-func TestChecksFailed_SaysSo(t *testing.T) {
-	w, _, _ := workFixture(t, "")
+// Checks the daemon's job couldn't run or keep are the step's to hear:
+// it's yours, with why, where it would read as being checked for ever;
+// and checked again as you say.
+func TestChecksFailed_IsYoursWithWhy(t *testing.T) {
+	w, _, dir := workFixture(t, "1. met: cache.go keeps each lookup")
+	os.WriteFile(filepath.Join(dir, "cache.go"), []byte("package cache\n"), 0o644)
 	w.Missions.SetCrewStatus("cache", "c1", mission.CrewDone, "cached")
 	w.ChecksFailed("cache", "c1", turn.ErrEnded) // ws going: checked by the daemon after
 	w.ChecksFailed("cache", "c2", errors.New("the records can't be written"))
-	if notes, _ := notification.List(w.Root(), notification.Filter{}); len(notes) != 0 {
-		t.Fatalf("said of nothing that failed: %+v", notes)
+	if _, asked := mustLoad(t, w, "cache").StepTask(1); asked {
+		t.Fatal("asked of nothing that failed")
 	}
 	w.ChecksFailed("cache", "c1", errors.New("the records can't be written"))
-	notes, _ := notification.List(w.Root(), notification.Filter{})
-	if len(notes) != 1 || notes[0].Kind != ChecksNotRun || !strings.Contains(notes[0].Text, "step 1's checks couldn't be run (the records can't be written)") {
-		t.Fatalf("you were told %+v", notes)
+	task, asked := mustLoad(t, w, "cache").StepTask(1)
+	if !asked || task.Verb != mission.TaskChecks || !strings.Contains(task.Text, "Step 1's checks couldn't be run: the records can't be written") ||
+		!slices.Equal(task.Options, []string{mission.ChecksAgain, mission.ChecksPass}) {
+		t.Fatalf("asked %+v", task)
+	}
+	if p := phaseOf(t, w, 1); p.Name != mission.CrewStepYours {
+		t.Errorf("the step = %+v", p)
 	}
 	events, _ := w.Missions.ReadLog("cache", 0)
 	if !slices.ContainsFunc(events, func(e mission.Event) bool {
 		return strings.Contains(e.Text, "could not check step 1: the records can't be written")
 	}) {
 		t.Errorf("the log doesn't say: %v", events)
+	}
+	if a, err := w.AnswerTask("cache", task.N, AsYou, mission.ChecksAgain); err != nil || !strings.Contains(a.Next, "passed step 1") {
+		t.Fatalf("checked again: %+v, %v", a, err)
+	}
+	if st := stepOf(t, w, 1); !st.Accepted() || st.Record.AcceptedBy != "ws" {
+		t.Errorf("step 1 = %+v", st.Record)
 	}
 }
