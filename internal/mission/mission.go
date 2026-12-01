@@ -396,6 +396,10 @@ type WritingPR struct {
 	// behind the answer (pushing, and asking GitHub, take seconds).
 	Title string `toml:"title,omitempty" json:"title,omitempty"`
 	Body  string `toml:"body,omitempty" json:"body,omitempty"`
+	// ForYou: it's written for you to read and change before you open
+	// it (Write it, as you open one yourself): ws doesn't open it, and a
+	// daemon that starts with the mark standing only ends it.
+	ForYou bool `toml:"for_you,omitempty" json:"forYou,omitempty"`
 }
 
 // WritingPR is the PR writer's mark on capsule's pull request, if it's

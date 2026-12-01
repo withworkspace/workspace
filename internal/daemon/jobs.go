@@ -115,6 +115,15 @@ func reconcileJobs(root string, q *job.Queue, logf func(string, ...any)) {
 			q.Start(job.Job{Kind: job.Check, Mission: m.Slug, ID: crewID})
 		}
 		for _, p := range m.WritingPRs {
+			if p.ForYou {
+				// Written for whoever asked to read, who went with the
+				// server before this one: nothing to open.
+				logf("the PR writer was writing %s's pull request on %s for you to open when the server before this one went: it isn't", p.Capsule, m.Slug)
+				if err := (mission.Store{Root: root}).EndWritingPR(m.Slug, p.Capsule); err != nil {
+					logf("%s: couldn't clear it: %v", m.Slug, err)
+				}
+				continue
+			}
 			logf("the PR writer was writing %s's pull request on %s when the server before this one went: writing it again", p.Capsule, m.Slug)
 			q.Start(job.Job{Kind: job.PR, Mission: m.Slug, ID: p.Capsule})
 		}

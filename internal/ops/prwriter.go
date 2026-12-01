@@ -54,6 +54,16 @@ func (w *Workspace) WritePR(slug, capsule string, by Actor) (NewPullRequest, err
 	if cur, ok := currentStep(w.Missions, m); ok && cur.Step.MakesPR() {
 		step = cur.N
 	}
+	// Marked as being written while the PR writer's at it (minutes, it
+	// may be): the mission says an agent's writing its pull request,
+	// where it would read as it did before you asked.
+	where := c.Repo + "/" + c.Name
+	if _, started, err := w.Missions.StartWritingPR(slug, mission.WritingPR{Capsule: where, Step: step, By: by.By(), ForYou: true}); err != nil {
+		return NewPullRequest{}, wrap(err)
+	} else if !started {
+		return NewPullRequest{}, refused("writing", "%s's pull request is being written already", where)
+	}
+	defer func() { logFailed(w.Missions.EndWritingPR(slug, where)) }()
 	title, body, _, err := w.writePR(m, c, step)
 	if err != nil {
 		return NewPullRequest{}, fmt.Errorf("could not write the pull request: %w", err)
