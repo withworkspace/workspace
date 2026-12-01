@@ -903,6 +903,12 @@ func (s Snapshot) Headlines() []Headline {
 				Text: "Merging " + pr.Ref, Action: Action{Label: "nothing to do"}})
 			continue
 		}
+		if until, merging := s.capsuleMerging(pr.Capsule); merging {
+			// The same, of a pull request that isn't a step's.
+			add(Headline{Yield: busyYield(until), Path: s.capsulePath(pr.Capsule, "pr"), Kind: KindMovingOn, Label: "… merging", By: "ws",
+				Text: "Merging " + pr.Ref, Action: Action{Label: "nothing to do"}})
+			continue
+		}
 		if st, ok := s.currentStep(); ok && st.ReadyingPR(s.now()) == pr.Ref {
 			p := st.Phase()
 			add(Headline{Yield: p.Yield, Path: s.capsulePath(pr.Capsule, "pr"), Kind: KindMovingOn, Label: "… marking ready", By: "ws", Since: p.Since,
@@ -1255,6 +1261,17 @@ func sentenceOf(s string) string {
 		return s
 	}
 	return s + "."
+}
+
+// capsuleMerging is until when ws is having a capsule's pull request
+// merged, as its record marks it, while that's still to come.
+func (s Snapshot) capsuleMerging(capsule string) (time.Time, bool) {
+	for _, c := range s.M.Capsules {
+		if c.Repo+"/"+c.Name == capsule && c.Merging != nil && s.now().Before(*c.Merging) {
+			return *c.Merging, true
+		}
+	}
+	return time.Time{}, false
 }
 
 // seenMerged reports whether the mission's record has seen the pull

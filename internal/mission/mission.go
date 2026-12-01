@@ -111,6 +111,11 @@ type Capsule struct {
 	// Landed is its landing, for a capsule of a repo that takes commits
 	// straight to its default branch: ws land records it.
 	Landed *Landing `toml:"landed,omitempty" json:"landed,omitempty"`
+	// Merging is until when ws is having its pull request merged, as you
+	// asked, where that isn't the step's to say (the mission isn't at
+	// its Open Pull Request step): it's ws's until then, or until it's
+	// merged or couldn't be.
+	Merging *time.Time `toml:"merging,omitempty" json:"merging,omitempty"`
 	// PendingLanding is persisted before a push so a retry can reconcile it.
 	PendingLanding *LandingAttempt `toml:"pending_landing,omitempty" json:"pending_landing,omitempty"`
 }

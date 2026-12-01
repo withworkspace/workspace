@@ -331,6 +331,14 @@ func TestMergeMissionPR_Own(t *testing.T) {
 	if pr := d.Capsules[0].PR; pr == nil || pr.Number != 5 {
 		t.Fatalf("the mission's page shows %+v, not frontend#5", pr)
 	}
+	// Not at a step of its own: while GitHub's asked, its capsule is
+	// marked as being merged, and the mission reads as ws's.
+	merge := gh.MergePRFn
+	var during mission.Headline
+	gh.MergePRFn = func(org, repo string, n int, ask github.MergeAsk) (github.Merging, error) {
+		during = leadOf(t, w)
+		return merge(org, repo, n, ask)
+	}
 	out, err := w.MergeMissionPR("cache", "frontend#5", MergeNow, AsYou)
 	if r := (*Refused)(nil); errors.As(err, &r) {
 		t.Fatalf("refused %s: %v", r.Code, err)
@@ -339,6 +347,12 @@ func TestMergeMissionPR_Own(t *testing.T) {
 	}
 	if !slices.Equal(gh.merged, []string{"#5 h5 squash"}) {
 		t.Fatalf("merged %v", gh.merged)
+	}
+	if during.Text != "Merging frontend#5" || during.Court != mission.CourtAgent {
+		t.Errorf("while GitHub was asked it read %q, in court %q", during.Text, during.Court)
+	}
+	if m := mustLoad(t, w, "cache"); m.Capsules[0].Merging != nil {
+		t.Errorf("merged, and still marked as merging: %v", m.Capsules[0].Merging)
 	}
 	if out.String() != "Merged frontend#5, squashed." {
 		t.Errorf("said %q", out)

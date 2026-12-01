@@ -35,6 +35,9 @@ type MergeAsk struct {
 	// it's done, whoever's asking: it's being sent behind already (the
 	// outbox's).
 	wait bool
+	// settled is told once it's known how the merge came out: merged or
+	// not, at once or after being followed.
+	settled func(merged bool)
 }
 
 // Merged is what came of asking a pull request to merge.
@@ -57,9 +60,10 @@ type Merged struct {
 	// Kept are branches left on GitHub that ws would have deleted, and why.
 	Kept string
 
-	id     string
-	branch []string // the branches to delete once merged: its own, and the layers'
-	delete bool
+	id      string
+	settled func(merged bool)
+	branch  []string // the branches to delete once merged: its own, and the layers'
+	delete  bool
 }
 
 func (m Merged) Ref() string { return fmt.Sprintf("%s#%d", m.Repo, m.Number) }
@@ -149,8 +153,17 @@ func (w *Workspace) MergePR(repo string, number int, ask MergeAsk, by Actor) (Me
 		return Merged{}, invalid("merge now, ready or off, not %q", ask.When)
 	}
 	remote := w.WS().RemoteOf(repo)
-	out := Merged{Repo: repo, Number: number, When: when}
+	out := Merged{Repo: repo, Number: number, When: when, settled: ask.settled}
 	ref := out.Ref()
+	// Whoever's waiting to hear how it came out hears, however this
+	// returns: but a merge being followed behind, which says when it's
+	// done.
+	following := false
+	defer func() {
+		if out.settled != nil && !following {
+			out.settled(out.Status == github.MergeMerged)
+		}
+	}()
 
 	pr, err := gh.PRFromNumber(remote.Owner, remote.Name, number)
 	if err != nil {
@@ -246,10 +259,15 @@ func (w *Workspace) MergePR(repo string, number int, ask MergeAsk, by Actor) (Me
 		w.afterMerge(gh, &out)
 	case m.Status == github.MergePending && w.opts.Life != nil && !ask.wait:
 		// The daemon's: followed behind, for as long as a merge may take.
+		following = true
 		go func() {
 			ctx, cancel := context.WithTimeout(w.opts.Life, followMergeFor)
 			defer cancel()
-			if got := w.followMerge(ctx, gh, out); got.Status == github.MergePending && w.opts.Life.Err() == nil {
+			got := w.followMerge(ctx, gh, out)
+			if out.settled != nil {
+				out.settled(got.Status == github.MergeMerged)
+			}
+			if got.Status == github.MergePending && w.opts.Life.Err() == nil {
 				// Nobody's waiting on it to be told: you are.
 				w.notify(notification.Notification{Source: notification.SourcePulls, Kind: notification.MergeFailed, Attention: true,
 					Text: fmt.Sprintf("GitHub hadn't said %s merged after %s: look at it there", out.what(), followMergeFor), Refs: []string{out.Ref()}})
@@ -293,7 +311,21 @@ func (w *Workspace) MergeMissionPR(slug, target, when string, by Actor) (Merged,
 	if out, behind, err := w.mergeAtStep(m, capsule, kept, when, by); behind || err != nil {
 		return out, err
 	}
-	out, err := w.MergePR(repo, number, MergeAsk{When: when, Head: head}, by)
+	ask := MergeAsk{When: when, Head: head}
+	if when == MergeNow || when == "" {
+		// Not its step's to say: the capsule's marked as being merged
+		// while GitHub's asked, so the mission's ws's for as long, and
+		// what's seen of its pull requests is read again as it's known
+		// how it came out, not left as it was fetched before.
+		logFailed(w.Missions.SetMerging(slug, capsule, w.now().Add(followMergeFor+time.Minute)))
+		ask.settled = func(merged bool) {
+			if merged {
+				w.seeAgain(slug)
+			}
+			logFailed(w.Missions.SetMerging(slug, capsule, time.Time{}))
+		}
+	}
+	out, err := w.MergePR(repo, number, ask, by)
 	if err != nil {
 		return out, err
 	}
@@ -638,6 +670,24 @@ func (w *Workspace) mergeMade(it outbox.Item) (bool, error) {
 	return pr.State == "MERGED" || pr.MergedAt != "", nil
 }
 
+// seeAgain has GitHub asked of a mission's pull requests now, and what's
+// changed acted on (WatchPRs): what the daemon keeps for its pages is
+// what GitHub answers, so a page that reads as a merge is taken in isn't
+// shown the pull request as it was before.
+func (w *Workspace) seeAgain(slug string) {
+	m, err := w.Missions.Load(slug)
+	if err != nil || w.GitHub() == nil {
+		return
+	}
+	ms := []*mission.Mission{m}
+	if c := w.opts.PRs; c != nil {
+		c.Within(MissionRepos(ms), 0)
+		w.WatchPRs(BuildMissionViewsFrom(w.WS(), c.Get(w.WS(), w.GitHub(), MissionRepos(ms)), ms))
+		return
+	}
+	w.WatchPRs(BuildMissionViews(w.WS(), w.GitHub(), ms))
+}
+
 // mergeSettled is told what came of the merges asked of a pull request:
 // what's seen of it is read again, which takes a merge in as any is
 // (passing its step); one that wasn't merged is the step's to hear, and
@@ -650,17 +700,7 @@ func (w *Workspace) mergeSettled(_ string, sent, failed []outbox.Item) {
 			continue
 		}
 		w.mergeAsked(op.Repo)
-		if m, err := w.Missions.Load(op.Mission); err == nil && w.GitHub() != nil {
-			// GitHub's asked now, and what the daemon keeps for its pages
-			// is what it answers: a page that reads as the step passes
-			// isn't shown the pull request as it was before the merge.
-			ms := []*mission.Mission{m}
-			if c := w.opts.PRs; c != nil {
-				w.WatchPRs(BuildMissionViewsFrom(w.WS(), c.Get(w.WS(), w.GitHub(), MissionRepos(ms)), ms))
-			} else {
-				w.WatchPRs(BuildMissionViews(w.WS(), w.GitHub(), ms))
-			}
-		}
+		w.seeAgain(op.Mission)
 		e := mission.StepEvent{Kind: mission.StepSettled}
 		if it.State == outbox.Failed {
 			why := firstNonEmpty(strings.TrimSpace(it.Error), "no reason given")
