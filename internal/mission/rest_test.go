@@ -60,19 +60,29 @@ func TestStore_RestsAStepInEveryWrite(t *testing.T) {
 		t.Fatalf("after crew's own hook = %+v", p)
 	}
 	// A write that changes nothing it rests on leaves it, and its epoch.
-	s.CrewHook(slug, "c1", Hook{Activity: ActivityWaiting, Reply: "Which key?"})
+	s.CrewHook(slug, "c1", Hook{Activity: ActivityWorking})
 	if p := keptPhase(t, s, slug, 1); p.Name != CrewStepWorking || p.Epoch != 2 {
 		t.Errorf("after another hook = %+v", p)
 	}
+	// Their turn over with a question, and nothing said of it: they wait
+	// on you, and so does the step. At work again, it's theirs.
+	s.CrewHook(slug, "c1", Hook{Activity: ActivityWaiting, Reply: "Which key?"})
+	if p := keptPhase(t, s, slug, 1); p.Name != CrewStepNeedsYou || p.Yield.Kind != YieldAsk || p.Epoch != 3 {
+		t.Errorf("its crew waiting on you = %+v", p)
+	}
+	s.CrewHook(slug, "c1", Hook{Prompted: true})
+	if p := keptPhase(t, s, slug, 1); p.Name != CrewStepWorking || p.Epoch != 4 {
+		t.Errorf("its crew at work again = %+v", p)
+	}
 	// Their session over: nobody's on it. Something asked at it: yours.
 	s.EndCrew(slug, "c1", "exit 0")
-	if p := keptPhase(t, s, slug, 1); p.Name != CrewStepIdle || p.Epoch != 3 {
+	if p := keptPhase(t, s, slug, 1); p.Name != CrewStepIdle || p.Epoch != 5 {
 		t.Errorf("their session over = %+v", p)
 	}
 	if _, err := s.AskAtStep(slug, TaskChecks, "Pass it?", 1, ChecksPass); err != nil {
 		t.Fatal(err)
 	}
-	if p := keptPhase(t, s, slug, 1); p.Name != CrewStepYours || p.Epoch != 4 {
+	if p := keptPhase(t, s, slug, 1); p.Name != CrewStepYours || p.Epoch != 6 {
 		t.Errorf("asked at it = %+v", p)
 	}
 
@@ -80,7 +90,7 @@ func TestStore_RestsAStepInEveryWrite(t *testing.T) {
 	keep(crewPhase(CrewStepSettling, "c1", time.Time{}))
 	s.StartCrew(slug, "shell", "")
 	s.Ask(slug, "Retry?", "orchestrator")
-	if p := keptPhase(t, s, slug, 1); p.Name != CrewStepSettling || p.Epoch != 5 {
+	if p := keptPhase(t, s, slug, 1); p.Name != CrewStepSettling || p.Epoch != 7 {
 		t.Errorf("while it waits on its crew's turn = %+v", p)
 	}
 
@@ -94,7 +104,7 @@ func TestStore_RestsAStepInEveryWrite(t *testing.T) {
 	if err := s.AtStep(slug, 1, nil, func(*Mission, StageState) (*StepPhase, error) { return nil, refused }); !errors.Is(err, refused) {
 		t.Errorf("a decision that errs: %v", err)
 	}
-	if p := keptPhase(t, s, slug, 1); p.Name != CrewStepSettling || p.Epoch != 5 {
+	if p := keptPhase(t, s, slug, 1); p.Name != CrewStepSettling || p.Epoch != 7 {
 		t.Errorf("after a decision that erred = %+v", p)
 	}
 }

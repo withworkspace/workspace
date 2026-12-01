@@ -66,6 +66,28 @@ func adoptedAgrees(t *testing.T, name string, s Snapshot) {
 				t.Errorf("%s: step %d is kept as %s (%s), and its headline %s is in court %q: %s", name, st.N, p.Name, k, h.Kind, h.Court, h.Text)
 			}
 		}
+		// Nor do the crew whose step it is wait on you: a step crew do,
+		// or an Open Pull Request step with crew in its capsules, is
+		// where they're shown to be.
+		theirs := func(c Crew) bool {
+			switch st.Step.Type {
+			case StepWork, StepVerify:
+				return !st.Held()
+			case StepOpenPR:
+				return slices.Contains(st.CapsulesIn(s.M), c.Capsule)
+			}
+			return false
+		}
+		for _, c := range s.M.Crew {
+			if c.Role != "" || !theirs(c) {
+				continue
+			}
+			for _, h := range s.Headlines() {
+				if h.Path == crewPath(c.ID) && h.Court == CourtYou {
+					t.Errorf("%s: step %d is kept as %s (%s), and its crew %s wait on you (%s): %s", name, st.N, p.Name, k, c.ID, h.Kind, h.Text)
+				}
+			}
+		}
 	}
 }
 

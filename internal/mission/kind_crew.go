@@ -2,6 +2,7 @@ package mission
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 )
@@ -51,6 +52,7 @@ const (
 	CrewStepPassing  = "passing"
 	CrewStepDeciding = "deciding"
 	CrewStepWorking  = "working"
+	CrewStepNeedsYou = "needs-you"
 	CrewStepYours    = "yours"
 	CrewStepQueued   = "queued"
 	CrewStepAsked    = "asked"
@@ -137,15 +139,45 @@ func crewInFlight(p StepPhase) bool {
 	return p.Name == CrewStepSettling || p.Name == CrewStepPassing
 }
 
-// crewOn is the crew on a mission's work now: running, not briefing or
-// answering, and not handed back. "" for none.
-func crewOn(m *Mission) string {
+// crewStands is how the crew on a mission's work stand at now, as its
+// record has them: whose turn it is (the first of them working, starting,
+// or waiting on work of their own), and how the first of them who wait on
+// you do (a question of theirs, a permission, a turn that ended with
+// nothing said of it). It's what the court shows of each (Snapshot.Crew,
+// with no viewer of their terminals), so a step is where its crew are
+// shown to be. in, where given, is the capsules to look in.
+func crewStands(m *Mission, now time.Time, in ...string) (working string, you *Yield) {
+	s := Snapshot{M: m, Now: now}
+	asks, permission, quiet := false, false, false
 	for _, c := range m.Crew {
-		if c.Role == "" && c.onIt(m) {
-			return c.ID
+		if c.Role != "" || !c.onIt(m) || len(in) > 0 && !slices.Contains(in, c.Capsule) {
+			continue
+		}
+		switch st, _ := s.Crew(c); st {
+		case CrewAsks:
+			asks = true
+		case CrewPermission:
+			permission = true
+		case CrewWaiting:
+			if s.orchestrating() && c.Status == "" && !c.Conversing {
+				continue // the orchestrator's looking at their turn first
+			}
+			if _, ok := c.OwnWork(now); ok {
+				working = firstNonEmpty(working, c.ID)
+				continue
+			}
+			quiet = true
+		default:
+			working = firstNonEmpty(working, c.ID)
 		}
 	}
-	return ""
+	switch {
+	case asks || quiet && !permission:
+		return working, &askYou
+	case permission:
+		return working, &doYou
+	}
+	return working, nil
 }
 
 // onIt reports whether crew are on the mission's work now, as its record
@@ -160,9 +192,10 @@ func (c Crew) onIt(m *Mission) bool {
 
 // crewRests is where a step crew do is, as the mission's record puts it,
 // the most pressing of what's so, as its headlines are ordered: something
-// asked of you at it, a done of its crew's not checked yet, ws starting
-// crew, crew on it, the orchestrator's run under way, crew queued, a
-// question beside it, a wait outside; or nobody on it at all.
+// asked of you at it, its crew waiting on you, a done of its crew's not
+// checked yet, ws starting crew, crew on it, the orchestrator's run under
+// way, crew queued, a question beside it, a wait outside; or nobody on it
+// at all.
 func crewRests(c StepCtx) StepPhase {
 	m := c.M
 	if _, asked := m.StepTask(c.Step.N); asked {
@@ -170,6 +203,12 @@ func crewRests(c StepCtx) StepPhase {
 		// its time ran out while its crew work, its checks came round
 		// unmet. It's yours, as its headline is.
 		return crewPhase(CrewStepYours, "", time.Time{})
+	}
+	on, you := crewStands(m, c.Now)
+	if you != nil {
+		// Its crew wait on you, whatever else is under way: it's yours,
+		// as their headline is.
+		return StepPhase{Name: CrewStepNeedsYou, Yield: *you}
 	}
 	if st, _, ok := m.UncheckedDone(""); ok && st.N == c.Step.N {
 		who, until := "", time.Time{}
@@ -184,8 +223,8 @@ func crewRests(c StepCtx) StepPhase {
 	if l := m.Launching; l != nil {
 		return crewPhase(CrewStepStarting, "", l.Since.Add(crewStartWithin))
 	}
-	if id := crewOn(m); id != "" {
-		return crewPhase(CrewStepWorking, id, time.Time{})
+	if on != "" {
+		return crewPhase(CrewStepWorking, on, time.Time{})
 	}
 	if r := m.Orchestrating; r != nil && c.Now.Before(r.Until) {
 		return crewPhase(CrewStepDeciding, "", r.Until)
@@ -268,7 +307,7 @@ func (k crewKind) On(c StepCtx, p StepPhase, e StepEvent) Next {
 			// Checked before anyone looks at it.
 			return Next{Phase: phaseTo(p, crewRests(c)), Effects: []Effect{{Kind: EffectRunChecks, Who: e.Who}}}
 		}
-		if p.Name == CrewStepChecking {
+		if k := c.M.Checking; p.Name == CrewStepChecking || k != nil && k.Step == n {
 			return Next{} // a done reported again while it's checked: checked after
 		}
 		return Next{Effects: []Effect{{Kind: EffectWake, Text: "done", Who: e.Who}}}

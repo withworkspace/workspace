@@ -103,6 +103,10 @@ func prRests(c StepCtx) StepPhase {
 			best, who, since = stand, by, at
 		}
 	}
+	if _, you := crewStands(m, c.Now, c.Capsules...); you != nil && len(c.Capsules) > 0 {
+		// Crew at work in one of its capsules wait on you: yours.
+		return prPhase(PRStepYours, "", c.Now)
+	}
 	for _, at := range c.Capsules {
 		crew := ""
 		for _, cr := range m.Crew {
