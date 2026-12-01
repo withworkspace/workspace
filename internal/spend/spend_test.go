@@ -19,7 +19,7 @@ func assistant(id string, out int) string {
 
 func lines(t *testing.T, root, mission string) map[string]Line {
 	t.Helper()
-	got, err := OfMission(root, mission)
+	got, err := Read(root, Query{Mission: mission})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -139,5 +139,48 @@ func TestReadSessionACPRecord(t *testing.T) {
 	// cursor-agent's ACP says nothing of what it spends: not read.
 	if got, _ := ReadSession(root, path, RecordSource("m", "c2"), f, "cursor-acp", ""); got {
 		t.Fatal("cursor-acp was read")
+	}
+}
+
+// What's spent is kept by step: a crew's on the step it was at as its
+// session was read, so a crew carried on to the next is split between
+// them. And an estimate is said to be one.
+func TestSteps(t *testing.T) {
+	root := t.TempDir()
+	storetest.Own(t, root)
+	at := time.Date(2026, 11, 25, 9, 0, 0, 0, time.UTC)
+	for step, out := range map[int]int64{1: 10, 2: 20} {
+		f := For{Mission: "m", Kind: Crew, Subject: "c1", Step: step}
+		if err := Keep(root, "session x", f, "claude", at, []harness.Usage{{Model: "opus", Output: out}}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := Keep(root, "run y", For{Mission: "m", Kind: Talk, Subject: "t1"}, "cursor-acp", at, []harness.Usage{{Model: "auto", Output: 5, Estimated: true}}); err != nil {
+		t.Fatal(err)
+	}
+	got, err := Read(root, Query{Mission: "m"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	byStep := map[int]int64{}
+	var talk Line
+	for _, l := range got {
+		if l.Kind == Crew {
+			byStep[l.Step] += l.Output
+		} else {
+			talk = l
+		}
+	}
+	if byStep[1] != 10 || byStep[2] != 20 || len(byStep) != 2 {
+		t.Fatalf("by step: %v", byStep)
+	}
+	if !talk.Estimated || talk.Output != 5 || talk.Subject != "t1" {
+		t.Fatalf("the conversation's: %+v", talk)
+	}
+	if got, _ := Read(root, Query{Mission: "m", Kind: Talk, Subject: "t1"}); len(got) != 1 {
+		t.Fatalf("one conversation's: %+v", got)
+	}
+	if got, _ := Read(root, Query{All: true, ByDay: true}); len(got) != 3 || got[0].Day != "2026-11-25" {
+		t.Fatalf("by day: %+v", got)
 	}
 }

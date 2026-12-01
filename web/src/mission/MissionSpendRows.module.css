@@ -1,0 +1,40 @@
+/* A mission's spending, broken down (MissionSpendRows.tsx): who, the
+   models, and the cost at the end, in columns that line up. */
+
+.rows {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr) max-content;
+  gap: 6px 14px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  font-size: var(--text-sm);
+}
+
+.row {
+  display: contents;
+}
+
+.who {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  white-space: nowrap;
+}
+
+.steps,
+.models {
+  color: var(--dim);
+}
+
+.models {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  align-self: center;
+}
+
+.cost {
+  justify-self: end;
+  align-self: center;
+}

@@ -28,3 +28,20 @@ func TestPromptResponseUsage(t *testing.T) {
 		}
 	}
 }
+
+// A response's _meta is kept as the agent sent it, for the record: what an
+// agent says there that ws doesn't read yet is there to be read later.
+func TestPromptResponseKeepsMeta(t *testing.T) {
+	var r promptResponse
+	body := `{"stopReason":"end_turn","_meta":{"cursor":{"requestId":"r1"}}}`
+	if err := json.Unmarshal([]byte(body), &r); err != nil {
+		t.Fatal(err)
+	}
+	if string(r.Raw.Meta) != `{"cursor":{"requestId":"r1"}}` || r.StopReason != "end_turn" {
+		t.Fatalf("got %q, %q", r.Raw.Meta, r.StopReason)
+	}
+	var none promptResponse
+	if err := json.Unmarshal([]byte(`{"stopReason":"end_turn"}`), &none); err != nil || none.Raw.Meta != nil {
+		t.Fatalf("none: %q, %v", none.Raw.Meta, err)
+	}
+}

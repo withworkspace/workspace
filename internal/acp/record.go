@@ -31,6 +31,9 @@ type Event struct {
 	Error string `json:"error,omitempty"`
 	// Usage is what the turn that stopped spent, where the agent said.
 	Usage *Usage `json:"usage,omitempty"`
+	// Meta is the stopped turn's _meta, as the agent sent it: kept for
+	// what an agent says there that ws doesn't read yet.
+	Meta json.RawMessage `json:"meta,omitempty"`
 	// Ask is the agent asking something of the client, and Answer its
 	// answer (Answer.Ask is the ask's id).
 	Ask    *Ask    `json:"ask,omitempty"`

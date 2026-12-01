@@ -40,9 +40,18 @@ func (w *Workspace) ReadCrewSpend() (int, error) {
 // readCrewSpend reads what mission m's crew have spent since it was last
 // read. Crew whose harness keeps no session file ws reads (or says nothing
 // of what they spend there) aren't read: what they spent isn't known.
+//
+// What's read is kept on the step each crew is at as it's read (the
+// mission's plan says), so a crew carried on to the next step has what it
+// spends from then on that step's, give or take a read. Crew on their
+// role's model, which they don't name, are kept on that model as things
+// are now.
 func (w *Workspace) readCrewSpend(m *mission.Mission) (int, error) {
 	n := 0
 	var first error
+	brief, _ := w.Missions.ReadBrief(m.Slug)
+	states, _ := m.StageProgress(brief)
+	crewPick := Roles(w.Config()).ForCrew()
 	for _, c := range m.Crew {
 		caps := harness.CapsOf(c.Harness)
 		if !caps.Spends.Crew {
@@ -62,7 +71,15 @@ func (w *Workspace) readCrewSpend(m *mission.Mission) (int, error) {
 		default:
 			continue
 		}
-		got, err := spend.ReadSession(w.Root(), path, source, spend.For{Mission: m.Slug, Kind: spend.Crew, Subject: c.ID}, c.Harness, c.Model)
+		f := spend.For{Mission: m.Slug, Kind: spend.Crew, Subject: c.ID}
+		if st, ok := mission.StageFor(states, c.ID); ok {
+			f.Step = st.N
+		}
+		model := c.Model
+		if model == "" && c.Harness == crewPick.Harness {
+			model = crewPick.Model
+		}
+		got, err := spend.ReadSession(w.Root(), path, source, f, c.Harness, model)
 		if got {
 			n++
 		}

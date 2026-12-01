@@ -37,6 +37,11 @@ type KeyOf struct {
 	// reads, by name, with what each is set to ("" for unset).
 	Outputs []string
 	Env     map[string]string
+	// Byproducts are what it writes that doesn't matter (Within): none of
+	// it is read. They aren't in the key themselves, so naming more (for
+	// every task, in ws.toml) loses no pass: only the files they leave out
+	// change it.
+	Byproducts []string
 	// After are the tasks it's run after, each with its key: what they
 	// write is said by their keys, so the files their outputs name aren't
 	// read as its inputs.
@@ -63,7 +68,11 @@ func Key(o KeyOf) (string, error) {
 	if err != nil {
 		return "", fmt.Errorf("outputs: %w", err)
 	}
-	files, err := inputFiles(o.Dir, ins)
+	bys, err := cleanPatterns(o.Byproducts)
+	if err != nil {
+		return "", fmt.Errorf("byproducts: %w", err)
+	}
+	files, err := inputFiles(o.Dir, ins, bys)
 	if err != nil {
 		return "", err
 	}
@@ -72,7 +81,7 @@ func Key(o KeyOf) (string, error) {
 			return "", fmt.Errorf("it's run after %s, which isn't cached", a.Recipe)
 		}
 		for name := range files {
-			if MatchesAny(a.Outputs, name) {
+			if MatchesAny(a.Outputs, name) || Within(a.Byproducts, name) {
 				delete(files, name)
 			}
 		}
@@ -134,10 +143,10 @@ func pathspecs(ps []string) []string {
 	return out
 }
 
-// inputFiles is each file the patterns name in dir, slashed from dir, with
-// what it is: its mode and its contents' hash, as git has them where it's
-// unchanged, else as it's read.
-func inputFiles(dir string, ps []string) (map[string]string, error) {
+// inputFiles is each file the patterns name in dir, slashed from dir, but
+// for those in byproducts (Within), with what it is: its mode and its
+// contents' hash, as git has them where it's unchanged, else as it's read.
+func inputFiles(dir string, ps, byproducts []string) (map[string]string, error) {
 	said, err := gitIn(dir, "rev-parse", "--show-prefix")
 	if err != nil {
 		return nil, fmt.Errorf("inputs are read through git, and %s isn't in a git repo", dir)
@@ -149,7 +158,8 @@ func inputFiles(dir string, ps []string) (map[string]string, error) {
 		if !strings.HasPrefix(name, prefix) {
 			return "", false
 		}
-		return strings.TrimPrefix(name, prefix), true
+		r := strings.TrimPrefix(name, prefix)
+		return r, !Within(byproducts, r)
 	}
 
 	// What git has, as it has it: mode and blob.

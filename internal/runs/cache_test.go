@@ -39,6 +39,21 @@ func TestPatternsMatchAsTheySay(t *testing.T) {
 			t.Errorf("Matches(%q, %q) = %v, want %v", c.p, c.name, got, c.want)
 		}
 	}
+	for _, c := range []struct {
+		p, name string
+		want    bool
+	}{
+		{"**/__pycache__", "__pycache__/a.pyc", true},
+		{"**/__pycache__", "src/pkg/__pycache__/a.pyc", true},
+		{"**/__pycache__", "src/pycache.py", false},
+		{".pytest_cache", ".pytest_cache/v/cache/nodeids", true},
+		{"**/*.pyc", "src/a.pyc", true},
+		{"**/*.pyc", "src/a.py", false},
+	} {
+		if got := Within([]string{c.p}, c.name); got != c.want {
+			t.Errorf("Within(%q, %q) = %v, want %v", c.p, c.name, got, c.want)
+		}
+	}
 	for _, bad := range []string{"", "/etc/passwd", "../up", "a/../../b"} {
 		if _, err := cleanPattern(bad); err == nil {
 			t.Errorf("%q was taken", bad)
@@ -221,6 +236,68 @@ func TestAPassIsKeptAndReusedWithItsOutputsPutBack(t *testing.T) {
 	}
 	if got, err := s.Find("build#1", "demo", "feat"); err != nil || got.Reused != nil {
 		t.Errorf("build#1, the run that passed, is behind it: %v", err)
+	}
+}
+
+func TestByproductsAreNotReadKeptPutBackOrSaid(t *testing.T) {
+	s, _ := setup(t)
+	dir := gitRepo(t, map[string]string{".gitignore": "__pycache__/\n.pytest_cache/\ndist/\n", "src/a.py": "a"})
+	bys := []string{"**/__pycache__", ".pytest_cache"}
+
+	// Not read: a cache written into what an input names changes no key.
+	key := func() string {
+		t.Helper()
+		k, err := Key(KeyOf{Dir: dir, Command: "pytest", Inputs: []string{"src"}, Byproducts: bys})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return k
+	}
+	before := key()
+	writeFile(t, filepath.Join(dir, "src/__pycache__/a.cpython-313.pyc"), "compiled")
+	if key() != before {
+		t.Error("a byproduct among the inputs changed the key")
+	}
+	writeFile(t, filepath.Join(dir, "src/a.py"), "a2")
+	if key() == before {
+		t.Error("an input changed, the same key")
+	}
+
+	// Not said, and not kept where the outputs name it.
+	r, err := s.Start(Start{
+		Name: "build", Type: Task, Repo: "demo", Worktree: "feat", Dir: dir, Recipe: "build",
+		Command: "mkdir -p dist/__pycache__ .pytest_cache src/__pycache__ && echo b > dist/b.js && echo c > dist/__pycache__/c.pyc && echo p > .pytest_cache/x && echo p > src/__pycache__/b.pyc && echo s > stray.txt",
+		Owner:   Owner{Kind: ByNone}, TTL: time.Hour, By: "you", Key: "kb", Outputs: []string{"dist"}, Byproducts: bys,
+		Keep: keepCmd(t), Env: append(os.Environ(), keepEnv+"=1"),
+	}, time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	r = ended(t, s, r)
+	if !r.Passed() || r.Kept != "kb" {
+		t.Fatalf("%s, kept %q, failed %q", r.Result(), r.Kept, r.KeepFailed)
+	}
+	if !slices.Equal(r.Undeclared, []string{"stray.txt"}) {
+		t.Errorf("undeclared = %v: only stray.txt isn't a byproduct", r.Undeclared)
+	}
+	e, _ := s.Lookup("kb")
+	if e.Files != 1 {
+		t.Errorf("kept %d files: dist/b.js, and not the byproduct in dist", e.Files)
+	}
+
+	// Not put back, nor removed: a reuse leaves a byproduct in its outputs.
+	writeFile(t, filepath.Join(dir, "dist/__pycache__/c.pyc"), "mine")
+	if _, _, err := s.Reuse(Start{
+		Name: "build", Type: Task, Repo: "demo", Worktree: "feat", Dir: dir, Command: "x", Recipe: "build",
+		Owner: Owner{Kind: ByNone}, Key: "kb", Outputs: []string{"dist"}, Byproducts: bys,
+	}, e, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	if b, err := os.ReadFile(filepath.Join(dir, "dist/__pycache__/c.pyc")); err != nil || string(b) != "mine" {
+		t.Errorf("dist/__pycache__/c.pyc = %q, %v: a reuse leaves it be", b, err)
+	}
+	if b, err := os.ReadFile(filepath.Join(dir, "dist/b.js")); err != nil || string(b) != "b\n" {
+		t.Errorf("dist/b.js = %q, %v", b, err)
 	}
 }
 

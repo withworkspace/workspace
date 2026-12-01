@@ -17,6 +17,8 @@ type MissionCrewHeadProps = {
   capsule?: string;
   // What its terminal calls itself.
   termTitle?: string;
+  // What it's cost so far (a SpendFigure).
+  spent?: ReactNode;
   // Which of it is shown: its conversation or its terminal (a Segmented).
   view?: ReactNode;
   // What's done to it (Stop).
@@ -25,10 +27,10 @@ type MissionCrewHeadProps = {
 
 // MissionCrewHead is the bar of a crew's page, under the mission's: who it
 // is and how it stands, what it runs on, where, and what its terminal
-// calls itself, all in one row that stays while the page scrolls; then
-// which of it is shown, and what's done to it. Its facts give way first,
-// its terminal's title before the rest.
-export function MissionCrewHead({ name, status, runs, acp, capsule, termTitle, view, actions }: MissionCrewHeadProps) {
+// calls itself, and what it's cost, all in one row that stays while the
+// page scrolls; then which of it is shown, and what's done to it. Its
+// facts give way first, its terminal's title before the rest.
+export function MissionCrewHead({ name, status, runs, acp, capsule, termTitle, spent, view, actions }: MissionCrewHeadProps) {
   return (
     <header className={css.head}>
       <div className={css.who}>
@@ -43,6 +45,7 @@ export function MissionCrewHead({ name, status, runs, acp, capsule, termTitle, v
             <Icon name="box" size={12} /> {capsule}
           </Text>
         )}
+        {spent && <span className={css.fact}>{spent}</span>}
         {termTitle && (
           <Text mono className={cx(css.fact, css.termTitle)} title={`Terminal title: ${termTitle}`}>
             {termTitle}

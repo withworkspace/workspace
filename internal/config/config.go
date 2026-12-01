@@ -59,6 +59,9 @@ type Config struct {
 	Web    WebConfig            `toml:"web"`
 	UI     UIConfig             `toml:"ui"`
 	Team   TeamConfig           `toml:"team"`
+	// Prices are what tokens cost, over ws's own list prices: by model,
+	// by harness/model, or harness/* for everything on a harness.
+	Prices map[string]Price `toml:"prices"`
 	// Plugins are the plugins the team uses, by name ([plugins]): where
 	// each comes from. ws doctor says which aren't installed here.
 	Plugins map[string]PluginSource `toml:"plugins"`
@@ -105,6 +108,7 @@ type LocalConfig struct {
 	Web          WebConfig              `toml:"web,omitempty"`
 	UI           UIConfig               `toml:"ui,omitempty"`
 	Team         TeamConfig             `toml:"team,omitempty"`
+	Prices       map[string]Price       `toml:"prices,omitempty"`
 	Reviews      ReviewsConfig          `toml:"reviews,omitempty"`
 	GitHub       GitHubConfig           `toml:"github,omitempty"`
 	// Router is the local names (internal/router): yours alone, as it
@@ -898,6 +902,9 @@ func (u UpdatesConfig) Checks() bool { return u.Check == nil || *u.Check }
 type Runs struct {
 	Service map[string]ServiceRecipe `toml:"service,omitempty"`
 	Task    map[string]TaskRecipe    `toml:"task,omitempty"`
+	// Byproducts are byproducts of every task here (TaskRecipe.Byproducts),
+	// put before each's own: ws.toml's are every repo's too.
+	Byproducts []string `toml:"byproducts,omitempty"`
 }
 
 // ServiceRecipe is one of a file's [run.service.<name>].
@@ -977,6 +984,13 @@ type TaskRecipe struct {
 	// Outputs are the files it writes that a reuse puts back, written as
 	// Inputs are (dist, coverage/**). Its reports are outputs too.
 	Outputs []string `toml:"outputs,omitempty"`
+	// Byproducts are the files it writes that don't matter (a Python
+	// cache: **/__pycache__, .pytest_cache), written as Inputs are, with a
+	// pattern naming everything in the folders it matches. They aren't
+	// read as inputs, kept or put back, and aren't said to be files it
+	// changed that its outputs don't name. [run] byproducts are every
+	// task's (Runs.Byproducts).
+	Byproducts []string `toml:"byproducts,omitempty"`
 	// Env is the variables it reads, by name: what each is set to is one
 	// of its inputs.
 	Env []string `toml:"env,omitempty"`
@@ -1033,13 +1047,14 @@ type RunRecipe struct {
 	Page   *RunPage
 	Kind   string
 	Render string
-	// Reports, Timeout, Inputs, Outputs and Env are a task's.
-	Reports map[string]RunReport
-	Timeout string
-	Inputs  []string
-	Outputs []string
-	Env     []string
-	After   []string
+	// Reports, Timeout, Inputs, Outputs, Byproducts and Env are a task's.
+	Reports    map[string]RunReport
+	Timeout    string
+	Inputs     []string
+	Outputs    []string
+	Byproducts []string
+	Env        []string
+	After      []string
 	// Args is a task's TaskRecipe.Args.
 	Args string
 }
@@ -1091,10 +1106,22 @@ func (r Runs) Recipes() map[string]RunRecipe {
 	}
 	out := make(map[string]RunRecipe, len(r.Service)+len(r.Task))
 	for name, t := range r.Task {
-		out[name] = RunRecipe{Type: RunTask, Command: t.Command, DisplayName: t.DisplayName, Description: t.Description, Stop: t.Stop, Where: t.Where, Needs: t.Needs, Reports: t.Reports, Timeout: t.Timeout, Inputs: t.Inputs, Outputs: t.Outputs, Env: t.Env, After: t.After, Args: t.Args}
+		out[name] = RunRecipe{Type: RunTask, Command: t.Command, DisplayName: t.DisplayName, Description: t.Description, Stop: t.Stop, Where: t.Where, Needs: t.Needs, Reports: t.Reports, Timeout: t.Timeout, Inputs: t.Inputs, Outputs: t.Outputs, Byproducts: WithByproducts(r.Byproducts, t.Byproducts), Env: t.Env, After: t.After, Args: t.Args}
 	}
 	for name, s := range r.Service {
 		out[name] = RunRecipe{Type: RunService, Command: s.Command, DisplayName: s.DisplayName, Description: s.Description, Stop: s.Stop, Where: s.Where, Needs: s.Needs, Ready: s.Ready, Page: s.Page, Kind: s.Kind, Render: s.Render}
+	}
+	return out
+}
+
+// WithByproducts is more byproducts after those of above, as a task has
+// them: none twice, and nil where there are none.
+func WithByproducts(above, more []string) []string {
+	var out []string
+	for _, p := range append(slices.Clone(above), more...) {
+		if p = strings.TrimSpace(p); p != "" && !slices.Contains(out, p) {
+			out = append(out, p)
+		}
 	}
 	return out
 }
@@ -1139,6 +1166,11 @@ func valuesSaid(file string, r Runs) []string {
 	for _, name := range slices.Sorted(maps.Keys(r.Task)) {
 		if a := r.Task[name].Args; a != "" && a != ArgsFresh && a != ArgsCached {
 			out = append(out, fmt.Sprintf("%s: run.task.%s.args = %q (must be %q or %q: read as %q)", file, name, a, ArgsFresh, ArgsCached, ArgsFresh))
+		}
+		for _, b := range WithByproducts(r.Byproducts, r.Task[name].Byproducts) {
+			if slices.ContainsFunc(r.Task[name].Outputs, func(o string) bool { return strings.TrimSpace(o) == strings.TrimSpace(b) }) {
+				out = append(out, fmt.Sprintf("%s: run.task.%s names %q in both outputs and byproducts (read as a byproduct: it isn't kept)", file, name, b))
+			}
 		}
 	}
 	return out
@@ -1522,6 +1554,30 @@ func Merge(base, local *Config) *Config {
 	return merged
 }
 
+// Price is what a million tokens of each kind cost, in US dollars: those
+// sent that weren't cached, written, written to the cache, and read back
+// from it. A price for a subscription's agents can be what they come to
+// of it, or nothing.
+type Price struct {
+	Input      float64 `toml:"input" json:"input"`
+	Output     float64 `toml:"output" json:"output"`
+	CacheWrite float64 `toml:"cache_write" json:"cacheWrite"`
+	CacheRead  float64 `toml:"cache_read" json:"cacheRead"`
+}
+
+// mergePrices is the team's prices with yours laid over them, by key.
+func mergePrices(team, yours map[string]Price) map[string]Price {
+	if len(yours) == 0 {
+		return team
+	}
+	out := maps.Clone(team)
+	if out == nil {
+		out = map[string]Price{}
+	}
+	maps.Copy(out, yours)
+	return out
+}
+
 func Load(startDir string) (*Config, string, error) {
 	root, err := Discover(startDir)
 	if err != nil {
@@ -1561,6 +1617,7 @@ func Load(startDir string) (*Config, string, error) {
 			cfg.Git = local.Git
 		}
 		cfg.Crew.merge(local.Crew)
+		cfg.Prices = mergePrices(cfg.Prices, local.Prices)
 		if local.Agents.Guide != "" {
 			cfg.Agents.Guide = local.Agents.Guide
 		}

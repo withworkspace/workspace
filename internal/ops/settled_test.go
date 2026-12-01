@@ -86,7 +86,7 @@ func TestSettledCards_TurnAndWake(t *testing.T) {
 				// it's settled as accepting it settles it, and the agent's
 				// told as settling it tells it.
 				talks.SettleProposal("t1", 1, conversation.ProposalAccepted, "records:docs/rounding.md", conversation.You, time.Now())
-				w.tellAgent(talks, "cache", "t1", 1, ProposalEdits{})
+				w.tellAgent(talks, "cache", "t1", 1, ProposalEdits{}, false)
 			} else if _, _, err := w.SettleProposal("cache", c.ID, 1, tc.accept, ProposalEdits{}); err != nil {
 				t.Fatal(err)
 			}
@@ -220,8 +220,8 @@ func TestSettledCards_PutAway(t *testing.T) {
 }
 
 // Briefing renames the mission, and its conversation moves with it: the
-// turn's written there, naming the mission as it's called now, and the
-// planner's woken.
+// turn's written there, naming the mission as it's called now. It's the
+// go-ahead, so it's quiet: the planner isn't woken.
 func TestSettledCards_BriefingRenames(t *testing.T) {
 	w, _, _ := reposFixture(t, settledPlan)
 	var woken []string
@@ -243,10 +243,10 @@ func TestSettledCards_BriefingRenames(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := c.Last(); got.Origin != "proposal:1" || got.Quiet || got.Body != "Accepted proposal 1, the brief and its plan: written to mission fix-totals." {
+	if got := c.Last(); got.Origin != "proposal:1" || !got.Quiet || got.Body != "Accepted proposal 1, the brief and its plan: written to mission fix-totals." {
 		t.Errorf("the turn: %+v", got)
 	}
-	if !slices.Contains(woken, job.Answer+" fix-totals/t1") {
+	if slices.Contains(woken, job.Answer+" fix-totals/t1") {
 		t.Errorf("woken: %q", woken)
 	}
 }

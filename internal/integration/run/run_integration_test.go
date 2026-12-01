@@ -2,7 +2,9 @@ package run_test
 
 import (
 	"encoding/json"
+	"errors"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -71,6 +73,84 @@ func TestRun_StartsListsAndStops(t *testing.T) {
 	}
 	if list := lsJSON(t, w); len(list) != 1 {
 		t.Fatalf("after stop: %v", list)
+	}
+}
+
+// A command that ends by itself before it's up was a one-off, not a
+// service that didn't start: what it printed is printed, and ws run exits
+// as it did.
+func TestRun_ACommandThatEndsIsDoneNotAFailedService(t *testing.T) {
+	w, _ := runsWorkspace(t)
+	res := testutil.RunCommand(t, w.Root, nil, "run", "--", "sh", "-c", "echo made it")
+	if res.Err != nil {
+		t.Fatalf("a command that exits 0: %v\n%s%s", res.Err, res.Stdout, res.Stderr)
+	}
+	if res.Stdout != "made it\n" || !strings.Contains(res.Stderr, "sh.feat.api done") || strings.Contains(res.Stderr, "before listening") {
+		t.Errorf("exit 0 said:\n%s---\n%s", res.Stdout, res.Stderr)
+	}
+	res = testutil.RunCommand(t, w.Root, nil, "run", "--", "sh", "-c", "echo nope; exit 3")
+	var exit *cli.ExitCodeError
+	if !errors.As(res.Err, &exit) || exit.Code != 3 {
+		t.Fatalf("a command that exits 3: %v\n%s%s", res.Err, res.Stdout, res.Stderr)
+	}
+	if res.Stdout != "nope\n" || !strings.Contains(res.Stderr, "exited (3)") {
+		t.Errorf("exit 3 said:\n%s---\n%s", res.Stdout, res.Stderr)
+	}
+	// One that's still running when the wait is up stays a service.
+	res = testutil.RunCommand(t, w.Root, nil, "run", "--wait", "300ms", "--for", "none", "--", "sleep", "300")
+	if res.Err != nil || !strings.Contains(res.Stderr, "is running, but wasn't up") || !strings.Contains(res.Stdout, "name   sleep.feat.api") {
+		t.Errorf("a command that keeps running: %v\n%s%s", res.Err, res.Stdout, res.Stderr)
+	}
+}
+
+// --url and --json print only the run on stdout, for a script to read
+// (API=$(ws run --url api)); the rest is said on stderr.
+func TestRun_URLAndJSONPrintOnlyTheRun(t *testing.T) {
+	w, _ := runsWorkspace(t)
+	res := testutil.RunCommand(t, w.Root, nil, "run", "--wait", "0", "--for", "none", "--url", "-n", "web", "--", "sleep", "300")
+	if res.Err != nil {
+		t.Fatalf("--url: %v\n%s", res.Err, res.Stderr)
+	}
+	list := lsJSON(t, w)
+	if len(list) != 1 || list[0]["link"] == "" {
+		t.Fatalf("ls: %v", list)
+	}
+	if res.Stdout != list[0]["link"].(string)+"\n" {
+		t.Errorf("--url printed %q, want only %s", res.Stdout, list[0]["link"])
+	}
+	res = testutil.RunCommand(t, w.Root, nil, "run", "--wait", "0", "--for", "none", "--json", "-n", "api", "--", "sleep", "300")
+	if res.Err != nil {
+		t.Fatalf("--json: %v\n%s", res.Err, res.Stderr)
+	}
+	var one map[string]any
+	if err := json.Unmarshal([]byte(res.Stdout), &one); err != nil {
+		t.Fatalf("--json printed what isn't one run: %v\n%s", err, res.Stdout)
+	}
+	if one["ref"] != "api.feat.api" || one["type"] != "service" || one["port"].(float64) == 0 || one["link"] == "" || one["state"] != "running" {
+		t.Errorf("--json: %v", one)
+	}
+	// Waited for until it's up, as without them.
+	if _, err := exec.LookPath("python3"); err == nil {
+		res = testutil.RunCommand(t, w.Root, nil, "run", "--wait", "20s", "--for", "none", "--url", "-n", "http", "--", "python3", "-m", "http.server", "{port}")
+		if res.Err != nil || !strings.HasPrefix(res.Stdout, "http") || strings.Count(res.Stdout, "\n") != 1 || strings.Contains(res.Stderr, "wasn't up") {
+			t.Errorf("--url on a server: %v\n%s---\n%s", res.Err, res.Stdout, res.Stderr)
+		}
+	}
+	if res := testutil.RunCommand(t, w.Root, nil, "run", "--url", "--json", "--", "sleep", "300"); res.Err == nil || !strings.Contains(res.Err.Error(), "say one") {
+		t.Errorf("--url --json: %v", res.Err)
+	}
+	if res := testutil.RunCommand(t, w.Root, nil, "run", "--task", "--url", "--", "true"); res.Err == nil || !strings.Contains(res.Err.Error(), "a task has no address") {
+		t.Errorf("--task --url: %v", res.Err)
+	}
+	// A command that ends before it's up has no address: what it printed
+	// goes to stderr, stdout stays empty, and it fails even on exit 0.
+	res = testutil.RunCommand(t, w.Root, nil, "run", "--url", "--", "sh", "-c", "echo made it")
+	var exit *cli.ExitCodeError
+	if !errors.As(res.Err, &exit) || exit.Code != 1 {
+		t.Fatalf("--url on a one-off: %v\n%s%s", res.Err, res.Stdout, res.Stderr)
+	}
+	if res.Stdout != "" || !strings.Contains(res.Stderr, "made it") || !strings.Contains(res.Stderr, "no address for --url") {
+		t.Errorf("--url on a one-off said:\n%s---\n%s", res.Stdout, res.Stderr)
 	}
 }
 

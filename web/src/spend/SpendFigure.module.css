@@ -1,0 +1,30 @@
+/* What something's cost, said small (SpendFigure.tsx): the figure, its
+   estimate's mark, and a quieter note, on one line. */
+
+.figure {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 5px;
+  white-space: nowrap;
+  min-width: 0;
+}
+
+.dim {
+  color: var(--dim);
+  font-size: var(--text-sm);
+}
+
+.words {
+  font-variant-numeric: tabular-nums;
+}
+
+.est,
+.note {
+  color: var(--dim);
+  font-size: var(--text-sm);
+}
+
+.note {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}

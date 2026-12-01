@@ -120,7 +120,8 @@ const (
 // Settings page edits it: picks, a list of harness:model; level, a model
 // for a level of crew's Work steps (on crew's harness, or harness:model);
 // color, #rrggbb; places, the sidebar's, by id; tint, a whole number from
-// 0 to 100.
+// 0 to 100; price, what a million tokens of each kind cost, in US
+// dollars ({input, output, cacheWrite, cacheRead}).
 type SettingKind string
 
 const (
@@ -135,6 +136,7 @@ const (
 	KindColor   SettingKind = "color"
 	KindPlaces  SettingKind = "places"
 	KindTint    SettingKind = "tint"
+	KindPrice   SettingKind = "price"
 )
 
 // ThreadStatus is whether a conversation or thread is still open.

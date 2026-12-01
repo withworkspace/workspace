@@ -20,11 +20,12 @@ const lesson = (id: number, more: Partial<Lesson>): Lesson => ({
 });
 
 describe("lessonGroups", () => {
-  it("puts recommendations first, then notes, quiet ones and settled ones, leaving out empty groups", () => {
+  it("puts recommendations (crew in two missions) first, then notes, quiet ones and settled ones, leaving out empty groups", () => {
     const groups = lessonGroups(
       [
         lesson(1, { crew: 3, missions: 2 }),
         lesson(2, {}),
+        lesson(6, { crew: 2, missions: 1 }),
         lesson(3, { crew: 2, lastSeen: "2026-10-01T10:00:00Z" }),
         lesson(4, { crew: 2, state: "fixed" }),
         lesson(5, { state: "dismissed" }),
@@ -33,7 +34,7 @@ describe("lessonGroups", () => {
     );
     expect(groups.map((g) => [g.id, g.lessons.map((l) => l.id)])).toEqual([
       ["recommended", [1]],
-      ["notes", [2]],
+      ["notes", [2, 6]],
       ["quiet", [3]],
       ["settled", [4, 5]],
     ]);

@@ -30,6 +30,9 @@ type Usage struct {
 	// Cost is the harness's own figure for it, in US dollars: 0 where it
 	// gives none.
 	Cost float64
+	// Estimated: the harness didn't say, and these are ws's estimate, from
+	// what its record of the session holds (estimate.go).
+	Estimated bool
 }
 
 // Add adds what o spent to u's.
@@ -39,6 +42,7 @@ func (u *Usage) Add(o Usage) {
 	u.CacheWrite += o.CacheWrite
 	u.CacheRead += o.CacheRead
 	u.Cost += o.Cost
+	u.Estimated = u.Estimated || o.Estimated
 }
 
 // Zero is whether nothing was spent.
@@ -47,9 +51,12 @@ func (u Usage) Zero() bool {
 }
 
 // Spends is what a harness says of what its agents spend: in a headless
-// run's output (Runs), and in a crew's session file (Crew).
+// run's output (Runs), and in a crew's session file (Crew). Estimated: it
+// says nothing, and both are ws's estimate from its record of the session
+// (estimate.go).
 type Spends struct {
 	Runs, Crew bool
+	Estimated  bool
 }
 
 // spender is a harness that says what its agents spend.
@@ -60,12 +67,16 @@ type spender interface {
 // Which say: Claude Code and pi, in a run's output and their session
 // files; Cursor's CLI in a run's output (its chats are in a database ws
 // can't read); codex-acp and opencode in each prompt's response, which ws
-// keeps in its record of their session. cursor-agent's ACP says nothing.
+// keeps in its record of their session. cursor-agent's ACP says nothing,
+// so it's estimated from that record.
 func (c *Claude) spends() Spends   { return Spends{Runs: true, Crew: true} }
 func (p *Pi) spends() Spends       { return Spends{Runs: true, Crew: true} }
 func (c *Cursor) spends() Spends   { return Spends{Runs: true} }
 func (c *Codex) spends() Spends    { return Spends{Runs: true, Crew: true} }
 func (o *OpenCode) spends() Spends { return Spends{Runs: true, Crew: true} }
+func (c *CursorACP) spends() Spends {
+	return Spends{Runs: true, Crew: true, Estimated: true}
+}
 
 // claudeResultUsage is what a Claude Code run's result line says it spent:
 // by model where it says (modelUsage, with its cost), else the run's whole
@@ -147,8 +158,12 @@ func (s *spentBy) add(at time.Time, u Usage) {
 // (one a block), the same on each and one after another, so a message is
 // counted once, at its first line, even where a read ends among them.
 func SessionSpend(harnessName, model string, lines [][]byte, last string) ([]Spent, string) {
+	caps := CapsOf(harnessName)
+	if caps.Transcript == TranscriptACP && caps.Spends.Estimated {
+		return estimateSpent(model, lines, last)
+	}
 	var s spentBy
-	acpRecord := CapsOf(harnessName).Transcript == TranscriptACP
+	acpRecord := caps.Transcript == TranscriptACP
 	for _, line := range lines {
 		switch {
 		case acpRecord:

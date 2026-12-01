@@ -412,7 +412,7 @@ func (w *Workspace) judge(m *mission.Mission, st mission.StageState, crewID, cap
 		j.Artifacts = append(j.Artifacts, line)
 	}
 	runPath := filepath.Join(w.Missions.Dir(), m.Slug, "judge.log")
-	_, verdicts, err = w.askJudge(pick, h, j, "judge "+m.Slug, spend.For{Mission: m.Slug, Kind: spend.Check, Subject: fmt.Sprintf("step %d", st.N)}, crew.Env(w.Root(), m.Slug, ""), runPath)
+	_, verdicts, err = w.askJudge(pick, h, j, "judge "+m.Slug, spend.For{Mission: m.Slug, Kind: spend.Check, Subject: fmt.Sprintf("step %d", st.N), Step: st.N}, crew.Env(w.Root(), m.Slug, ""), runPath)
 	if err != nil {
 		execlog.Note(w.Root(), "judge "+m.Slug, "couldn't judge step %d: %v", st.N, err)
 		return nil, "", err

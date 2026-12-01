@@ -322,7 +322,7 @@ func (w *Workspace) startRun(a RunAsk, above []string) (RunUp, error) {
 		st.Commit, st.Dirty = standsAt(a.Dir)
 		st.Reports = reportsOf(rc)
 		if cache.key != "" {
-			st.Key, st.Outputs, st.Keep = cache.key, cache.outputs, keepWith()
+			st.Key, st.Outputs, st.Byproducts, st.Keep = cache.key, cache.outputs, cache.byproducts, keepWith()
 		}
 		if len(afters) > 0 {
 			st.After, st.AfterCmd = afters, afterWith()

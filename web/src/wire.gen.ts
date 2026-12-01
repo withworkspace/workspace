@@ -3404,6 +3404,69 @@ export type OpsRepoLanding = "direct" | "pr";
  */
 export type OpsSaveHow = "capsule" | "land" | "lift";
 
+// From ops/spend.go
+/**
+ * SpendLine is what was spent for one thing (a crew, the orchestrator, a
+ * conversation), on one step, through one harness on one model, and on
+ * one day where it's read by day.
+ */
+export interface OpsSpendLine {
+    mission?: string;
+    /**
+     * Kind is what it was for: crew, orchestrate, check, pr, conversation,
+     * team, automation, lessons, eval.
+     */
+    kind: string;
+    subject?: string;
+    step?: number;
+    day?: string;
+    harness: string;
+    model: string;
+    input: number;
+    output: number;
+    cacheWrite: number;
+    cacheRead: number;
+    /**
+     * Cost is in US dollars: null where it's not priced.
+     */
+    cost: number | null;
+    /**
+     * Priced is where its price came from: set (yours or the team's),
+     * list (ws's), harness (its own figure), or "" for none.
+     */
+    priced?: string;
+    /**
+     * Estimated: the harness didn't say, and it's ws's estimate.
+     */
+    estimated?: boolean;
+}
+
+// From ops/spend.go
+/**
+ * Spending is what was spent on something, line by line, and in all.
+ */
+export interface OpsSpending {
+    lines: OpsSpendLine[];
+    /**
+     * Total is what the priced lines cost, in US dollars.
+     */
+    total: number;
+    /**
+     * Unpriced are the models (harness/model) spent on that have no
+     * price: their tokens are in the lines, not in Total.
+     */
+    unpriced?: string[];
+    /**
+     * Estimated is what of Total is ws's estimate.
+     */
+    estimated?: number;
+    /**
+     * NotCounted are a mission's crew whose harness says nothing of what
+     * they spend, where ws can't estimate it (a terminal it only sees).
+     */
+    notCounted?: string[];
+}
+
 // From ops/documents.go
 /**
  * StepState is where a step of a mission's plan stands.
@@ -5533,7 +5596,7 @@ export interface SettingChoice {
 }
 
 // From web/enums.go
-export type SettingKind = "bool" | "choice" | "color" | "harness" | "level" | "model" | "number" | "picks" | "places" | "text" | "tint";
+export type SettingKind = "bool" | "choice" | "color" | "harness" | "level" | "model" | "number" | "picks" | "places" | "price" | "text" | "tint";
 
 // From web/enums.go
 export type SettingSource = "default" | "team" | "yours";
@@ -5773,6 +5836,16 @@ export interface SpaceRef {
     folder?: string;
     label: string;
     color: string;
+}
+
+// From web/spend.go
+/**
+ * SpendInfo is what GET /api/spend serves: a mission's (?mission=), a
+ * conversation's (?mission= and ?conversation=, its id, the mission ""
+ * for the workspace's own), or with neither every mission's and the
+ * workspace's, by day, from ?since= (2006-01-02; the last 30 days unset).
+ */
+export interface SpendInfo extends OpsSpending {
 }
 
 // From web/api.go

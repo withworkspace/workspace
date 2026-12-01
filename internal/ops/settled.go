@@ -18,14 +18,19 @@ import (
 // didn't type, marked as ws's (Turn.Origin, "proposal:3"): the agent reads
 // it as it reads what you say, and the transcript is what it read. It's
 // woken to answer at once as conversation.Wakes says; otherwise the turn
-// is quiet, and read on its next turn.
+// is quiet, and read on its next turn. A brief or plan whose accepting
+// was a mission's go-ahead is quiet too: confirmed, the mission is
+// crew's, and what its briefing agent would say then (that it's started,
+// that there's nothing left for it to do) only stands beside crew
+// starting as a second thing to read.
 
 // tellAgent writes the turn for proposal n of conversation id once it's
 // settled, and wakes the agent if settling it does. slug is the
 // conversation's mission after settling (briefing may rename it, and its
-// conversations move with it), and e your edits to the proposal. Nothing's
+// conversations move with it), and e your edits to the proposal; goAhead
+// is that accepting it started the mission, which wakes nobody. Nothing's
 // written for one still open: accepting it stopped before it was settled.
-func (w *Workspace) tellAgent(store conversation.Store, slug, id string, n int, e ProposalEdits) {
+func (w *Workspace) tellAgent(store conversation.Store, slug, id string, n int, e ProposalEdits, goAhead bool) {
 	if !store.Workspace() && slug != "" && slug != store.Slug {
 		store = conversation.For(w.Root(), slug)
 	}
@@ -46,7 +51,7 @@ func (w *Workspace) tellAgent(store conversation.Store, slug, id string, n int, 
 	// What ws proposed (an automation's propose) has no agent to tell: the
 	// turn's there for the next one you talk to, as any quiet turn is.
 	t := conversation.Turn{By: conversation.You, At: w.now(), Body: settledText(*p, store.Slug, id, e),
-		Origin: origin, Quiet: !conversation.Wakes(p.Kind, p.State) || p.By == conversation.WS}
+		Origin: origin, Quiet: goAhead || !conversation.Wakes(p.Kind, p.State) || p.By == conversation.WS}
 	// Waking it takes the conversation up again, if it was put away, as
 	// saying something would; a quiet turn leaves it as it is.
 	say := store.TakeUp

@@ -46,9 +46,10 @@ var afterWith = func() []string {
 // taskCache is a cached recipe's run as it's asked for here: its key and
 // the outputs a pass keeps, or why it isn't cached this time.
 type taskCache struct {
-	key     string
-	outputs []string
-	why     string
+	key        string
+	outputs    []string
+	byproducts []string
+	why        string
 }
 
 // outputsOf is what a task's recipe says it writes: its outputs, and its
@@ -90,7 +91,7 @@ func (w *Workspace) aftersOf(a RunAsk, rc config.RunRecipe, above []string) ([]r
 		if err != nil {
 			return nil, err
 		}
-		got := runs.After{Recipe: name, Outputs: outputsOf(after)}
+		got := runs.After{Recipe: name, Outputs: outputsOf(after), Byproducts: after.Byproducts}
 		if after.Cached() {
 			got.Key = w.cacheFor(sub, after, theirs).key
 		}
@@ -120,11 +121,11 @@ func (w *Workspace) cacheFor(a RunAsk, rc config.RunRecipe, afters []runs.After)
 			}
 		}
 	}
-	key, err := runs.Key(runs.KeyOf{Repo: a.Repo, Command: runs.WithArgs(rc.Command, a.Args), Dir: a.Dir, Inputs: rc.Inputs, Outputs: outputs, Env: env, After: afters})
+	key, err := runs.Key(runs.KeyOf{Repo: a.Repo, Command: runs.WithArgs(rc.Command, a.Args), Dir: a.Dir, Inputs: rc.Inputs, Outputs: outputs, Byproducts: rc.Byproducts, Env: env, After: afters})
 	if err != nil {
 		return taskCache{why: fmt.Sprintf("%s isn't cached this time: %v.", a.Recipe, err)}
 	}
-	return taskCache{key: key, outputs: outputs}
+	return taskCache{key: key, outputs: outputs, byproducts: rc.Byproducts}
 }
 
 // reportsOf is the reports a task's recipe names, in order.
@@ -153,7 +154,7 @@ func (w *Workspace) reuse(a RunAsk, rc config.RunRecipe, c taskCache, afters []r
 	st := runs.Start{
 		Name: name, Type: runs.Task, Repo: a.Repo, Worktree: a.Worktree, Dir: a.Dir,
 		Command: runs.WithArgs(rc.Command, a.Args), Args: a.Args, Recipe: a.Recipe, Stop: rc.Stop, Owner: a.Owner, TTL: a.TTL, By: a.By,
-		Reports: reportsOf(rc), Check: a.Check, Chain: a.Chain, Key: c.key, Outputs: c.outputs, After: afters,
+		Reports: reportsOf(rc), Check: a.Check, Chain: a.Chain, Key: c.key, Outputs: c.outputs, Byproducts: c.byproducts, After: afters,
 	}
 	st.Commit, st.Dirty = standsAt(a.Dir)
 	r, started, err := store.Reuse(st, e, time.Now())

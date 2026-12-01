@@ -524,7 +524,7 @@ func settingDefs(root string) []struct {
 			func(l *config.LocalConfig) *string { return &l.Notifications.WS }),
 		notifySetting("automations", "Automations", "What an automation of yours says, or that one couldn't run.",
 			func(l *config.LocalConfig) *string { return &l.Notifications.Automations }),
-		notifySetting("lessons", "Lessons", "Two crew have run into the same thing where they work, and there's a change that would stop it.",
+		notifySetting("lessons", "Lessons", "Crew in two missions have run into the same thing where they work, and there's a change that would stop it.",
 			func(l *config.LocalConfig) *string { return &l.Notifications.Lessons }),
 	}})
 	// Each plugin that tells of things, as it registered its kinds when it
@@ -553,6 +553,10 @@ func settingDefs(root string) []struct {
 		placesSetting("sidebar", "Sidebar", "The places in the sidebar, in order. A place in neither list goes at the sidebar's end, or the menu's for one whose home is the menu (Runs). Arrange them from Settings, under Appearance (Arrange the sidebar…). Yours, setting either list, replaces the team's arrangement."),
 		placesSetting("menu", "In the menu", "The places moved out of the sidebar into the workspace's menu, in order. Arrange them from Settings, under Appearance (Arrange the sidebar…)."),
 	}})
+	out = append(out, struct {
+		group    roleDef
+		settings []settingDef
+	}{roleDef{id: "prices", title: "Prices", about: "What agents' tokens cost, in US dollars a million tokens: ws's list price where it has one, yours over it. Price a subscription at what it comes to, or at nothing."}, priceSettings(root)})
 	return out
 }
 

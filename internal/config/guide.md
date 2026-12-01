@@ -236,6 +236,8 @@ A repo only in ws.local.toml is the user's own and isn't in a teammate's workspa
 - `run.task.<name>.timeout`: how long it may take (`10m`). Unset, an hour.
 - `run.task.<name>.inputs`: the files it reads, which makes it cached: the same files, command and env reuse its last pass.
 - `run.task.<name>.outputs`: the files it writes that a reuse puts back.
+- `run.task.<name>.byproducts`: the files it writes that don't matter (`**/__pycache__`, `.pytest_cache`): not read as inputs, not kept or put back, and not said to be outside its outputs. A pattern names everything in the folders it matches.
+- `run.byproducts`: byproducts of every task in the file, before each's own; in ws.toml, of every repo's tasks too. Python, Node or editor caches written once for the workspace.
 - `run.task.<name>.env`: the variables it reads, which count as inputs.
 - `run.task.<name>.after`: tasks of the same worktree run, or reused, before it.
 - `run.task.<name>.args`: what a run given args after `--` is (`ws run test -- -run X`): `fresh` (unset) always runs it and keeps no pass; `cached` keys it with its args and keeps it, for a task with inputs.
@@ -370,6 +372,15 @@ A pass in ws.local.toml is added to the team's, and replaces one of the same nam
 - `team.watch.<name>.title`: what a change to these paths is marked with.
 - `team.watch.<name>.paths`: the paths, as globs, with `repo:` before one for one repo's.
 
+### [prices.\<name>] (ws.toml, ws.local.toml)
+
+What agents' tokens cost, over ws's own list prices, in US dollars a million tokens. A name is a model (`"claude-opus-5-5"`), a harness's model (`"cursor-acp/claude-opus-5-5"`), or everything on a harness (`"cursor-acp/*"`); the closest one says. Yours lay over the team's, key by key. A subscription can be priced at what it comes to, or at nothing.
+
+- `prices.<name>.input`: tokens sent that weren't cached.
+- `prices.<name>.output`: tokens written, thinking among them.
+- `prices.<name>.cache_write`: tokens written to the cache.
+- `prices.<name>.cache_read`: tokens read back from it.
+
 ### [plugins] and [plugin] (ws.toml; plugin in ws.local.toml too)
 
 - `plugins.<name>.source`: where a plugin the team uses comes from.
@@ -396,6 +407,6 @@ A pass in ws.local.toml is added to the team's, and replaces one of the same nam
 - `notifications.plugins`: for a plugin's update.
 - `notifications.ws`: for ws being upgraded.
 - `notifications.automations`: for what automations say.
-- `notifications.lessons`: for a lesson two crew have run into.
+- `notifications.lessons`: for a lesson crew in two missions have run into.
 - `notifications.plugin`: each plugin's kinds of notification, under `[notifications.plugin.<name>]`.
 - `github.fixture`: a JSON file standing in for GitHub, for a test workspace.

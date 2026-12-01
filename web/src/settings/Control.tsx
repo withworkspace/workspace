@@ -6,6 +6,7 @@ import type { ControlProps } from "./controlProps";
 import { Few } from "./Few";
 import { ModelInput } from "./ModelInput";
 import { Picks } from "./Picks";
+import { PriceInput } from "./PriceInput";
 import { Stepper } from "./Stepper";
 import { TextInput } from "./TextInput";
 import { TintInput } from "./TintInput";
@@ -36,6 +37,8 @@ export function Control(p: ControlProps) {
       return s.section === "ui" && s.key === "accent" ? <AccentInput {...p} /> : <TextInput {...p} />;
     case "tint":
       return <TintInput {...p} />;
+    case "price":
+      return <PriceInput {...p} />;
     default:
       return <TextInput {...p} short />;
   }

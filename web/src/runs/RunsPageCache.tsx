@@ -67,7 +67,7 @@ export function RunsPageCache({
                 </Text>
               ))}
             </ul>
-            <Text dim>It changed these as it ran. A reuse won't put them back: name them in outputs if it wrote them.</Text>
+            <Text dim>It changed these as it ran. A reuse won't put them back: name them in outputs if it wrote them, or in byproducts if they don't matter.</Text>
           </dd>
         </>
       )}
