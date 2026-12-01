@@ -32,6 +32,21 @@ func Watched(m *mission.Mission) bool {
 	return m.State != mission.Archived && m.State != mission.Parked
 }
 
+// WaitsOnGitHub reports whether a mission is at an Open Pull Request step
+// that waits on GitHub now, as its step keeps it.
+func WaitsOnGitHub(m *mission.Mission) bool {
+	if !Watched(m) || m.ToBrief() || m.Plan == nil {
+		return false
+	}
+	states, _ := m.StageProgress("")
+	st, ok := mission.CurrentStage(states)
+	if !ok || st.Step == nil || st.Step.Type != mission.StepOpenPR {
+		return false
+	}
+	p := st.Phase()
+	return p != nil && (p.Name == mission.PRStepOpen || p.Name == mission.PRStepAsking || p.Name == mission.PRStepMerging)
+}
+
 // WatchPRs notices what changed about the missions' PRs since they were
 // last seen, as views show them: it logs each change once, as an event of
 // its kind, and acts on it. A PR at its Open Pull Request step is the

@@ -462,3 +462,25 @@ func TestPRStep_SeenBeforeGitHubIsAsked(t *testing.T) {
 		t.Errorf("seen closed: %+v", h)
 	}
 }
+
+// A mission at its Open Pull Request step, waiting on GitHub, is one the
+// daemon looks at sooner than the rest: not one whose pull request is
+// yours, nor one parked, nor one elsewhere on its plan.
+func TestWaitsOnGitHub(t *testing.T) {
+	w, _, _ := prFixture(t)
+	at := func() bool { return WaitsOnGitHub(mustLoad(t, w, "cache")) }
+	watchPR(t, w, github.PR{State: "OPEN", StatusRollup: "failure"})
+	if p := phaseOf(t, w, 1); p.Name != mission.PRStepRed || at() {
+		t.Fatalf("checks failing: %+v, waits on GitHub %v", p, at())
+	}
+	watchPR(t, w, github.PR{State: "OPEN", StatusRollup: "pending"})
+	if p := phaseOf(t, w, 1); p.Name != mission.PRStepOpen || !at() {
+		t.Fatalf("checks running: %+v, waits on GitHub %v", p, at())
+	}
+	if _, err := w.Missions.Update("cache", func(m *mission.Mission) error { m.State = mission.Parked; return nil }); err != nil {
+		t.Fatal(err)
+	}
+	if at() {
+		t.Errorf("parked: it waits on GitHub")
+	}
+}

@@ -421,36 +421,59 @@ func (d *daemon) sweepRuns(logf func(string, ...any)) {
 // closes, sharing what GitHub said with the web UI. It looks every
 // ops.WatchPRsEvery, and as soon as a page's fetch brings news (a merge,
 // say: PRCache.News), so ws never sits on what a page already shows.
+//
+// A mission at its Open Pull Request step, waiting on GitHub, is looked
+// at every ops.WatchPRsSoon: what GitHub says next is what moves it.
 func (d *daemon) watchPRsLoop(stop <-chan struct{}) {
-	t := time.NewTicker(ops.WatchPRsEvery)
+	t := time.NewTicker(ops.WatchPRsSoon)
 	defer t.Stop()
+	all := time.Now()
 	for {
 		select {
 		case <-stop:
 			return
 		case <-t.C:
+			if time.Since(all) < ops.WatchPRsEvery-time.Second {
+				watchPRs(d.w, d.prs, ops.WaitsOnGitHub)
+				continue
+			}
 		case <-d.prs.News():
 		}
+		all = time.Now()
 		WatchPRs(d.w, d.prs)
 	}
 }
 
 // WatchPRs looks at the missions' PRs once, and acts on what's changed.
 func WatchPRs(ctx *ops.Workspace, prs *ops.PRCache) {
+	watchPRs(ctx, prs, nil)
+}
+
+// watchPRs is WatchPRs for the missions soon says are to be looked at
+// sooner than the rest (all of them, with none said): GitHub is asked of
+// their repos again though it was asked lately.
+func watchPRs(ctx *ops.Workspace, prs *ops.PRCache, soon func(*mission.Mission) bool) {
 	if ctx.GitHub() == nil {
 		return
 	}
 	root := ctx.Root()
-	ctx.TidyDocked() // capsules ws docked for a question, whose PR is done
 	missions, err := (mission.Store{Root: root}).List()
 	if err != nil {
 		return
 	}
 	var live []*mission.Mission
 	for _, m := range missions {
-		if ops.Watched(m) {
+		if ops.Watched(m) && (soon == nil || soon(m)) {
 			live = append(live, m)
 		}
+	}
+	if soon != nil {
+		if len(live) == 0 {
+			return
+		}
+		prs.Within(ops.MissionRepos(live), ops.WatchPRsSoon-time.Second)
+	} else {
+		ctx.TidyDocked() // capsules ws docked for a question, whose PR is done
 	}
 	idx := prs.Get(ctx.WS(), ctx.GitHub(), ops.MissionRepos(live))
 	ctx.WatchPRs(ops.BuildMissionViewsFrom(ctx.WS(), idx, live))

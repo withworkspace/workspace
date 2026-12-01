@@ -323,6 +323,21 @@ func (c *PRCache) Forget(repo string) {
 	delete(c.at, repo)
 }
 
+// Within has the repos' PRs asked of GitHub again when they're next
+// wanted, where they were last asked longer ago than d.
+func (c *PRCache) Within(repos []string, d time.Duration) {
+	if c == nil {
+		return
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	for _, r := range repos {
+		if time.Since(c.at[r]) > d {
+			delete(c.at, r)
+		}
+	}
+}
+
 // Get is the repos' PRs, fetching those not fetched lately, and waiting
 // for those being fetched already: for the watcher, which acts on what
 // GitHub says, never for a page.
