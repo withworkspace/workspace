@@ -41,6 +41,7 @@ With WS_MISSION set, ws lift and ws dock attach new capsules to the mission.`,
 	cmd.AddCommand(newMissionNewCmd())
 	cmd.AddCommand(newMissionListCmd())
 	cmd.AddCommand(newMissionShowCmd())
+	cmd.AddCommand(newMissionMachineCmd())
 	cmd.AddCommand(newMissionNoteCmd())
 	cmd.AddCommand(newMissionDecideCmd())
 	cmd.AddCommand(newMissionBriefCmd())

@@ -109,7 +109,7 @@ func verifierMayHandOver(st mission.StageState, capsule, head string) error {
 // settleVerify settles a Verify step on its verifier's done: ws runs the
 // step's commands in the capsule, takes what its other checks came to from
 // the bundle the verifier handed over, keeps the round on the step's
-// record, and acts on it (afterVerify). It says what it did.
+// record, and acts on it (checked). It says what it did.
 func (w *Workspace) settleVerify(m *mission.Mission, st mission.StageState, crewID, capsule, dir, commit string) (string, error) {
 	var bundle *mission.Bundle
 	for i := len(m.Bundles) - 1; i >= 0 && bundle == nil; i-- {
@@ -150,68 +150,7 @@ func (w *Workspace) settleVerify(m *mission.Mission, st mission.StageState, crew
 	if bundle != nil {
 		id = bundle.ID
 	}
-	return w.afterVerify(m.Slug, st.N, round, id), nil
-}
-
-// afterVerify acts on a round of a Verify step: nothing unmet, ws passes
-// the step (what's left for the user is theirs when they look at the
-// bundle); something unmet, the work goes back to the crew who made it,
-// until max_rounds have come round, or there's nobody to send it to, and
-// then it's the user's. It says what it did.
-func (w *Workspace) afterVerify(slug string, n int, round mission.CheckRound, bundle string) string {
-	m, err := w.Missions.Load(slug)
-	if err != nil {
-		return ""
-	}
-	cur, ok := currentStep(w.Missions, m)
-	if !ok || cur.N != n {
-		return ""
-	}
-	shown := "the verifier's bundle"
-	if bundle != "" {
-		shown = bundle
-	}
-	if len(round.With(mission.CheckUnmet)) == 0 {
-		if err := w.acceptAllowed(m); err != nil {
-			return fmt.Sprintf("step %d is verified, and passes once the user's review is settled: %v", n, err)
-		}
-		why := fmt.Sprintf("verified by %s (%s)", shown, round.Summary())
-		if said := w.passStep(slug, n, "ws", why, mission.StepVerify); said != "" {
-			return said
-		}
-		return fmt.Sprintf("step %d is verified: %s", n, round.Summary())
-	}
-	rounds := 0
-	if cur.Record != nil {
-		for _, r := range cur.Record.Checks {
-			if r.Capsule == round.Capsule {
-				rounds++
-			}
-		}
-	}
-	round.N = max(rounds, 1)
-	worker, ok := workCrew(m, cur, round.Capsule)
-	switch {
-	case !ok:
-		return w.askAboutVerify(slug, n, round, shown, "no crew in "+round.Capsule+" to send the work back to")
-	case round.N >= w.Config().MaxRounds():
-		return w.askAboutVerify(slug, n, round, shown, fmt.Sprintf("%d %s unmet, the most allowed (%s)", round.N, plural(round.N, "round"), guaranteeMaxRounds(w.Config().MaxRounds()).Key))
-	}
-	said, err := w.sendBackVerify(m, cur, round, worker, AsWS)
-	if err != nil {
-		return w.askAboutVerify(slug, n, round, shown, fmt.Sprintf("could not send the work back to %s (%v)", worker.ID, err))
-	}
-	return fmt.Sprintf("step %d isn't verified (%s): %s", n, round.Summary(), said)
-}
-
-// askAboutVerify makes a Verify step yours, its work not verified: pass
-// it as it is, send the work back with what's unmet, or say what to do.
-func (w *Workspace) askAboutVerify(slug string, n int, round mission.CheckRound, shown, why string) string {
-	text := fmt.Sprintf("Step %d verification, round %d (%s): %s. %s. Pass as is, send back with what's unmet, or say what to do.", n, round.N, shown, round.Summary(), upperFirst(why))
-	if _, err := w.Missions.AskAtStep(slug, mission.TaskChecks, text, n, mission.ChecksPass, mission.ChecksSendBack); err != nil {
-		return "couldn't ask the user: " + err.Error()
-	}
-	return fmt.Sprintf("step %d isn't verified (%s): it's the user's, as %s", n, round.Summary(), why)
+	return w.checked(m.Slug, st.N, round, id)
 }
 
 // sendBackVerify sends the work a Verify step found unmet back to the crew
@@ -259,6 +198,15 @@ func (w *Workspace) verifyAgain(m *mission.Mission, crewID string) string {
 	if !ok {
 		return ""
 	}
+	if w.takes(job.Verify) {
+		// Marked as starting from now, not from when the daemon gets to
+		// the job (which waits its turn behind the mission's others):
+		// until then it would read as a step with nobody on it, yours.
+		// The job's own start takes the mark over, and ends it where no
+		// verifier is started.
+		_, err := w.Missions.StartLaunching(m.Slug, launchWhat(cur))
+		logFailed(err)
+	}
 	if w.start(job.Job{Kind: job.Verify, Mission: m.Slug, ID: crewID}) {
 		return fmt.Sprintf("step %d verifies it again: ws starts its verifier", cur.N)
 	}
@@ -273,6 +221,11 @@ func (w *Workspace) VerifyAgain(slug, crewID string) string {
 	m, err := w.Missions.Load(slug)
 	if err != nil {
 		return ""
+	}
+	// Marked as starting when it was asked for (verifyAgain): the mark
+	// goes once this is over, unless crew recorded under it took it over.
+	if l := m.Launching; l != nil {
+		defer func() { logFailed(w.Missions.EndLaunching(slug, *l)) }()
 	}
 	cur, ok := w.verifiesAgain(m, crewID)
 	if !ok {
@@ -309,5 +262,12 @@ func (w *Workspace) verifiesAgain(m *mission.Mission, crewID string) (mission.St
 func (w *Workspace) startVerifyingAgain(m *mission.Mission, cur mission.StageState) string {
 	// What ws asked the user of the last round is moot: it's verified again.
 	w.closeStepTasks(m.Slug, cur.N)
-	return fmt.Sprintf("step %d verifies it again: %s", cur.N, w.startVerifier(m, cur))
+	said := w.startVerifier(m, cur)
+	// How that came out is the step's to hear, as when it's first
+	// reached: a verifier that couldn't be started asks you, with why,
+	// in place of a step left with nobody on it and a line in a log.
+	if _, err := w.advance(m.Slug, cur.N, *w.started(m, cur.N, said), AsWS); err != nil {
+		w.stepFailed(m.Slug, cur.N, "say what came of starting its verifier at", err)
+	}
+	return fmt.Sprintf("step %d verifies it again: %s", cur.N, said)
 }

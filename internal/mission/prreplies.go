@@ -68,6 +68,21 @@ func (s Store) DraftReply(slug string, r Reply) (Reply, error) {
 }
 
 // SettleReply records reply n posted (or, not posted, dropped).
+// UnpostReply takes back a reply's posting: it was kept as posted when
+// you said to post it, and couldn't be. It's a draft again.
+func (s Store) UnpostReply(slug string, n int) error {
+	_, err := s.Update(slug, func(m *Mission) error {
+		for i := range m.Replies {
+			if m.Replies[i].N == n {
+				m.Replies[i].Posted = nil
+				return nil
+			}
+		}
+		return fmt.Errorf("mission %s has no reply %d", slug, n)
+	})
+	return err
+}
+
 func (s Store) SettleReply(slug string, n int, posted bool) error {
 	_, err := s.Update(slug, func(m *Mission) error {
 		for i := range m.Replies {

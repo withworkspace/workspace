@@ -111,6 +111,11 @@ type Capsule struct {
 	// Landed is its landing, for a capsule of a repo that takes commits
 	// straight to its default branch: ws land records it.
 	Landed *Landing `toml:"landed,omitempty" json:"landed,omitempty"`
+	// Merging is until when ws is having its pull request merged, as you
+	// asked, where that isn't the step's to say (the mission isn't at
+	// its Open Pull Request step): it's ws's until then, or until it's
+	// merged or couldn't be.
+	Merging *time.Time `toml:"merging,omitempty" json:"merging,omitempty"`
 	// PendingLanding is persisted before a push so a retry can reconcile it.
 	PendingLanding *LandingAttempt `toml:"pending_landing,omitempty" json:"pending_landing,omitempty"`
 }
@@ -391,6 +396,10 @@ type WritingPR struct {
 	// behind the answer (pushing, and asking GitHub, take seconds).
 	Title string `toml:"title,omitempty" json:"title,omitempty"`
 	Body  string `toml:"body,omitempty" json:"body,omitempty"`
+	// ForYou: it's written for you to read and change before you open
+	// it (Write it, as you open one yourself): ws doesn't open it, and a
+	// daemon that starts with the mark standing only ends it.
+	ForYou bool `toml:"for_you,omitempty" json:"forYou,omitempty"`
 }
 
 // WritingPR is the PR writer's mark on capsule's pull request, if it's

@@ -49,44 +49,6 @@ func (w *Workspace) startStep(m *mission.Mission, st mission.StageState) string 
 	return w.startStage(m, st)
 }
 
-// askAtStep asks you at a step that's yours, by its kind: a review to go
-// on from, a decision to answer, a capsule to land. It says what it did.
-func (w *Workspace) askAtStep(m *mission.Mission, done string, st mission.StageState) string {
-	what := sentence(st.Plain())
-	var text string
-	options := []string{mission.CheckInGoOn, mission.CheckInNotYet}
-	verb := mission.TaskReview
-	switch st.Step.Type {
-	case mission.StepDecide:
-		verb = mission.TaskAnswer
-		text = fmt.Sprintf("%sStep %d is yours to decide: %s", done, st.N, what)
-		if st.Step.From != "" {
-			text += fmt.Sprintf(" Options: %s.", strings.TrimSuffix(st.Step.From, "."))
-		}
-		text += " Your answer passes the step."
-		options = []string{mission.CheckInNotYet}
-	case mission.StepLand:
-		verb = mission.TaskLand
-		capsule, ok := w.stepCapsule(m, st)
-		if !ok {
-			capsule = "the mission's capsule"
-		}
-		text = fmt.Sprintf("%sStep %d is yours: land %s (Land on the capsule, or ws land). Passes once landed; go on if landed some other way.", done, st.N, capsule)
-	default:
-		text = fmt.Sprintf("%sStep %d is yours to review: %s%s %s", done, st.N, what, w.reviewHere(m, st.N), w.reviewWhat(m, st.N))
-	}
-	if _, err := w.Missions.AskAtStep(m.Slug, verb, text, st.N, options...); err != nil {
-		return "could not ask the user: " + err.Error()
-	}
-	switch st.Step.Type {
-	case mission.StepDecide:
-		return fmt.Sprintf("step %d waits for the user's decision", st.N)
-	case mission.StepLand:
-		return fmt.Sprintf("step %d waits for the user to land", st.N)
-	}
-	return fmt.Sprintf("step %d waits for the user's review", st.N)
-}
-
 // reviewWhat says what Review step n looks at, and how it's passed: your
 // review approving what the plan put under review, or going on. Crew's
 // other documents are named after, to read. A bundle you've approved
@@ -378,12 +340,15 @@ func (w *Workspace) PassOnMerge(slug, capsule string) bool {
 		if !strings.HasPrefix(said, "passed") {
 			return said != ""
 		}
-	} else if w.passStep(slug, cur.N, "ws", capsule+"'s pull request merged", mission.StepOpenPR) == "" {
-		return false
+	} else {
+		// Its kind's to pass (mission's prKind): what ws asked about the
+		// pull request while it was open is moot then, and so is what the
+		// orchestrator asked at the step (whether to merge it, what to do
+		// about a check).
+		adv, err := w.advance(slug, cur.N, mission.StepEvent{Kind: mission.StepPRMerged, Text: capsule}, AsWS)
+		w.stepFailed(slug, cur.N, "pass", err)
+		return adv.Passed
 	}
-	// What ws asked about the pull request while it was open is moot, and
-	// so is what the orchestrator asked at the step (whether to merge it,
-	// what to do about a check).
 	logFailed(w.Missions.Ask(slug, "", "ws"))
 	w.settleAsked(m, cur.N, began, "pull request merged")
 	return true
@@ -420,36 +385,60 @@ func (w *Workspace) stepBegan(m *mission.Mission, n int) time.Time {
 // passOnLand passes the Land step a mission is at, once its capsule in
 // the step's repo has landed.
 func (w *Workspace) passOnLand(slug, repo, name string) {
+	cur, ok := w.landStep(slug, repo, name)
+	if !ok {
+		return
+	}
+	_, err := w.advance(slug, cur.N, mission.StepEvent{Kind: mission.StepLanded, Text: repo + "/" + name}, AsYou)
+	w.stepFailed(slug, cur.N, "pass", err)
+}
+
+// landStep is the Land step a mission is at, when the capsule is the one
+// it lands.
+func (w *Workspace) landStep(slug, repo, name string) (mission.StageState, bool) {
 	m, err := w.Missions.Load(slug)
 	if err != nil {
-		return
+		return mission.StageState{}, false
 	}
 	cur, ok := currentStep(w.Missions, m)
 	if !ok || cur.Step.Type != mission.StepLand {
-		return
+		return cur, false
 	}
 	if at := cur.Step.Capsule; at != "" && at != repo && at != repo+"/"+name {
 		if r, ok := w.WS().ResolveAlias(at); !ok || r != repo {
-			return
+			return cur, false
 		}
 	}
-	w.passStep(slug, cur.N, "you", repo+"/"+name+" landed", mission.StepLand)
+	return cur, true
 }
 
-// passStep passes step n of the plan, when the mission's at it and it's
-// one of types, for whoever's done it (by, why), and moves the plan on.
-// It says what it did, or "" when the mission isn't at such a step.
-func (w *Workspace) passStep(slug string, n int, by, why string, types ...string) string {
-	said, err := w.tryPassStep(slug, n, by, why, types...)
-	if err != nil {
-		return fmt.Sprintf("could not pass step %d: %v", n, err)
+// landingAt marks the Land step a mission is at as landing the capsule,
+// for by, while ws lands it: ws's, not yours, from the press. What it
+// returns says how it came out: not passed (the landing failed, or
+// couldn't be recorded), it's yours again.
+func (w *Workspace) landingAt(slug, repo, name string, by Actor) func(passed bool) {
+	cur, ok := w.landStep(slug, repo, name)
+	if !ok {
+		return func(bool) {}
 	}
-	return said
+	if _, err := w.advance(slug, cur.N, mission.StepEvent{Kind: mission.StepLandAsked, Text: repo + "/" + name}, by); err != nil {
+		return func(bool) {}
+	}
+	return func(passed bool) {
+		if passed {
+			return
+		}
+		_, err := w.advance(slug, cur.N, mission.StepEvent{Kind: mission.StepLandFailed}, AsWS)
+		w.stepFailed(slug, cur.N, "say its landing didn't go through at", err)
+	}
 }
 
-// tryPassStep is passStep, with why it couldn't where it couldn't: for a
-// caller with something to do about that. A step someone else passed
-// meanwhile is as one the mission isn't at: "", and no error.
+// tryPassStep passes step n of the plan, when the mission's at it and
+// it's one of types, for whoever's done it (by, why), and moves the plan
+// on: what a step's exit from its kind comes to (follow), where it's
+// passed by what happened. It says what it did, with why it couldn't
+// where it couldn't. A step someone else passed meanwhile is as one the
+// mission isn't at: "", and no error.
 func (w *Workspace) tryPassStep(slug string, n int, by, why string, types ...string) (string, error) {
 	m, err := w.Missions.Load(slug)
 	if err != nil {

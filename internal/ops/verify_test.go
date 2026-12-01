@@ -1,14 +1,18 @@
 package ops
 
 import (
+	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
+	"github.com/withworkspace/workspace/internal/crew"
 	"github.com/withworkspace/workspace/internal/job"
 	"github.com/withworkspace/workspace/internal/mission"
+	"github.com/withworkspace/workspace/internal/turn"
 )
 
 // verifyPlan is work, then its verification (a check in words, a command,
@@ -139,6 +143,7 @@ func TestVerify_UnmetGoesBackAndIsVerifiedAgain(t *testing.T) {
 	if cur, _ := currentStep(w.Missions, m); cur.N != 2 {
 		t.Fatalf("at step %d", cur.N)
 	}
+	at(t, w, 2, mission.CrewStepWorking) // with the crew it went back to
 
 	// The crew put it right and report done: a fresh verifier starts, told
 	// what went back.
@@ -147,6 +152,7 @@ func TestVerify_UnmetGoesBackAndIsVerifiedAgain(t *testing.T) {
 	if said := w.CrewDone("cache", "c3"); !strings.Contains(said, "step 2 verifies it again: started step 2: c4 in frontend/one") {
 		t.Fatalf("CrewDone said %q", said)
 	}
+	at(t, w, 2, mission.CrewStepWorking) // with its second verifier
 	again := host.specs[len(host.specs)-1].Prompt
 	for _, want := range []string{"This is the work verified again: b1 went back to its crew", "- check 1 (the page loads): the page came up", "Verify all of it afresh", "Crew c3 made it"} {
 		if !strings.Contains(again, want) {
@@ -160,6 +166,7 @@ func TestVerify_UnmetGoesBackAndIsVerifiedAgain(t *testing.T) {
 	if h.Bundle.ID != "b2" || h.Bundle.Replaces != "b1" || !strings.Contains(h.Next, "passed step 2") {
 		t.Errorf("handed over again: %+v, next %q", h.Bundle, h.Next)
 	}
+	at(t, w, 3, mission.YoursAsked)
 	m, _ = w.Missions.Load("cache")
 	states, _ := m.StageProgress("")
 	if looks := m.Looks(states, 3); len(looks) == 0 || looks[0].Bundle != "b2" {
@@ -276,9 +283,20 @@ func TestVerify_AgainIsTheDaemonsToStart(t *testing.T) {
 	if len(started) != 1 || started[0] != (job.Job{Kind: job.Verify, Mission: "cache", ID: "c3"}) || len(host.specs) != launched {
 		t.Fatalf("jobs %+v, %d launched", started, len(host.specs)-launched)
 	}
-	// The daemon's job starts it, once.
+	// It's ws's from the done, starting its verifier, not a step with
+	// nobody on it until the daemon gets to the job.
+	if m := mustLoad(t, w, "cache"); m.Launching == nil || m.Launching.What != "step 2" {
+		t.Fatalf("asked for, and not marked as starting: %+v", m.Launching)
+	}
+	if p := phaseOf(t, w, 2); p.Name != mission.CrewStepStarting || p.Yield.Kind != mission.YieldBusy {
+		t.Errorf("asked for, the step = %+v", p)
+	}
+	// The daemon's job starts it, once, and the mark is its crew's.
 	if said := w.VerifyAgain("cache", "c3"); !strings.Contains(said, "step 2 verifies it again: started step 2: c4 in frontend/one") {
 		t.Fatalf("the job said %q", said)
+	}
+	if m := mustLoad(t, w, "cache"); m.Launching != nil {
+		t.Errorf("started, and still marked as starting: %+v", m.Launching)
 	}
 	if said := w.VerifyAgain("cache", "c3"); said != "" {
 		t.Errorf("started again: %q", said)
@@ -302,5 +320,72 @@ func TestEndHandedBack_NotTheCallersOwnSession(t *testing.T) {
 	t.Setenv(mission.EnvCrew, "c9")
 	if ended, _ := w.endHandedBack(m, "frontend/one"); len(ended) != 1 || len(host.stopped) != 1 || host.stopped[0] != "cache/c1" {
 		t.Errorf("ended %v, stopped %v", ended, host.stopped)
+	}
+}
+
+// failingHost is a daemon that can't start crew.
+type failingHost struct{ fakeHost }
+
+func (failingHost) Launch(crew.Spec) (int, error) { return 0, errors.New("no terminal to start it in") }
+
+// A verifier the daemon's job can't start asks you, with why, as a step
+// whose crew couldn't be started does when it's reached: it isn't left a
+// step with nobody on it and a line in the workspace's log. Nor is the
+// step left marked as starting.
+func TestVerify_AgainThatCantStartAsksYou(t *testing.T) {
+	w, _, dir := verifyFixture(t)
+	os.WriteFile(filepath.Join(dir, "shot.png"), []byte("\x89PNG\r\n"), 0o644)
+	if _, err := w.HandOver("cache", "c2", verifierBundle("unmet"), dir); err != nil {
+		t.Fatal(err)
+	}
+	w.opts.Jobs = JobsOf(func(job.Job) {}, job.Verify)
+	w.Missions.SetCrewStatus("cache", "c3", mission.CrewDone, "fixed, again")
+	if said := w.CrewDone("cache", "c3"); said != "step 2 verifies it again: ws starts its verifier" {
+		t.Fatalf("CrewDone said %q", said)
+	}
+	w.opts.Host = &failingHost{}
+	said := w.VerifyAgain("cache", "c3")
+	m := mustLoad(t, w, "cache")
+	task, asked := m.StepTask(2)
+	if !asked || !strings.Contains(task.Text, "Step 2 wasn't started") || !strings.Contains(task.Text, "no terminal to start it in") {
+		t.Fatalf("the job said %q, and asked %+v", said, task)
+	}
+	if p := phaseOf(t, w, 2); p.Name != mission.CrewStepYours || m.Launching != nil {
+		t.Errorf("the step = %+v, marked as starting %+v", p, m.Launching)
+	}
+}
+
+// Checks the daemon's job couldn't run or keep are the step's to hear:
+// it's yours, with why, where it would read as being checked for ever;
+// and checked again as you say.
+func TestChecksFailed_IsYoursWithWhy(t *testing.T) {
+	w, _, dir := workFixture(t, "1. met: cache.go keeps each lookup")
+	os.WriteFile(filepath.Join(dir, "cache.go"), []byte("package cache\n"), 0o644)
+	w.Missions.SetCrewStatus("cache", "c1", mission.CrewDone, "cached")
+	w.ChecksFailed("cache", "c1", turn.ErrEnded) // ws going: checked by the daemon after
+	w.ChecksFailed("cache", "c2", errors.New("the records can't be written"))
+	if _, asked := mustLoad(t, w, "cache").StepTask(1); asked {
+		t.Fatal("asked of nothing that failed")
+	}
+	w.ChecksFailed("cache", "c1", errors.New("the records can't be written"))
+	task, asked := mustLoad(t, w, "cache").StepTask(1)
+	if !asked || task.Verb != mission.TaskChecks || !strings.Contains(task.Text, "Step 1's checks couldn't be run: the records can't be written") ||
+		!slices.Equal(task.Options, []string{mission.ChecksAgain, mission.ChecksPass}) {
+		t.Fatalf("asked %+v", task)
+	}
+	if p := phaseOf(t, w, 1); p.Name != mission.CrewStepYours {
+		t.Errorf("the step = %+v", p)
+	}
+	events, _ := w.Missions.ReadLog("cache", 0)
+	if !slices.ContainsFunc(events, func(e mission.Event) bool {
+		return strings.Contains(e.Text, "could not check step 1: the records can't be written")
+	}) {
+		t.Errorf("the log doesn't say: %v", events)
+	}
+	if a, err := w.AnswerTask("cache", task.N, AsYou, mission.ChecksAgain); err != nil || !strings.Contains(a.Next, "passed step 1") {
+		t.Fatalf("checked again: %+v, %v", a, err)
+	}
+	if st := stepOf(t, w, 1); !st.Accepted() || st.Record.AcceptedBy != "ws" {
+		t.Errorf("step 1 = %+v", st.Record)
 	}
 }

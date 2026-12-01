@@ -1,12 +1,15 @@
 package ops
 
 import (
+	"errors"
+	"slices"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/withworkspace/workspace/internal/github"
 	"github.com/withworkspace/workspace/internal/mission"
+	"github.com/withworkspace/workspace/internal/outbox"
 )
 
 // prPlan is a draft pull request opened at step 1, then the user's
@@ -460,5 +463,92 @@ func TestPRStep_SeenBeforeGitHubIsAsked(t *testing.T) {
 	w.Missions.SeePR("cache", "frontend/one", mission.SeenPR{Number: 5, Closed: true})
 	if h := headlineWith(t, w, PRIndex{}); h.Kind == mission.KindMovingOn || h.Kind == mission.KindChecksRunning || strings.Contains(h.Text, "frontend#5") {
 		t.Errorf("seen closed: %+v", h)
+	}
+}
+
+// A mission at its Open Pull Request step, waiting on GitHub, is one the
+// daemon looks at sooner than the rest: not one whose pull request is
+// yours, nor one parked, nor one elsewhere on its plan.
+func TestWaitsOnGitHub(t *testing.T) {
+	w, _, _ := prFixture(t)
+	at := func() bool { return WaitsOnGitHub(mustLoad(t, w, "cache")) }
+	watchPR(t, w, github.PR{State: "OPEN", StatusRollup: "failure"})
+	if p := phaseOf(t, w, 1); p.Name != mission.PRStepRed || at() {
+		t.Fatalf("checks failing: %+v, waits on GitHub %v", p, at())
+	}
+	watchPR(t, w, github.PR{State: "OPEN", StatusRollup: "pending"})
+	if p := phaseOf(t, w, 1); p.Name != mission.PRStepOpen || !at() {
+		t.Fatalf("checks running: %+v, waits on GitHub %v", p, at())
+	}
+	if _, err := w.Missions.Update("cache", func(m *mission.Mission) error { m.State = mission.Parked; return nil }); err != nil {
+		t.Fatal(err)
+	}
+	if at() {
+		t.Errorf("parked: it waits on GitHub")
+	}
+}
+
+// In the daemon, a reply you say to post is kept as posted, and its
+// question closed, as you answer; GitHub is told behind. One GitHub
+// won't take is a draft again, asked of you again with why.
+func TestPRStep_RepliesArePostedBehind(t *testing.T) {
+	w, _, gh := prFixture(t)
+	gh.threads = []github.ReviewThread{{ID: "PRRT_1", Path: "cache.go", Comments: []github.ThreadComment{{Author: "bob", Body: "Why a map?", At: "2026-11-15T10:06:00Z"}}}}
+	q := &outbox.Queue{Root: w.Root()}
+	w.opts.Outbox = q
+	w.RepliesBehind(q)
+	q.Resume()
+	t.Cleanup(func() { q.Stop(time.Second) })
+	hold := make(chan struct{})
+	refuse := false
+	gh.ReplyToThreadFn = func(org, repo string, n int, id, body string) error {
+		<-hold
+		if refuse {
+			return errors.New("the thread is resolved")
+		}
+		gh.posted = append(gh.posted, id+": "+body)
+		return nil
+	}
+	draft := func() mission.Task {
+		t.Helper()
+		if _, err := w.DraftReply("cache", "frontend#5", "PRRT_1", "", "A map's enough: lookups are by key.", AsCrew("c1")); err != nil {
+			t.Fatal(err)
+		}
+		task := mustLoad(t, w, "cache").Asking()
+		if task == nil || task.Verb != mission.TaskReply {
+			t.Fatalf("the task = %+v", task)
+		}
+		return *task
+	}
+	task := draft()
+	a, err := w.AnswerTask("cache", task.N, AsYou, mission.ReplyPost)
+	if err != nil || a.Next != "posting on thread PRRT_1 on frontend#5" || len(gh.posted) != 0 {
+		t.Fatalf("answered: %+v, %v, posted %v before the press answered", a, err, gh.posted)
+	}
+	if m := mustLoad(t, w, "cache"); m.Replies[0].Posted == nil || len(m.Tasks) != 0 {
+		t.Errorf("as you answer: %+v, tasks %+v", m.Replies[0], m.Tasks)
+	}
+	hold <- struct{}{}
+	q.Wait()
+	if len(gh.posted) != 1 || !slices.ContainsFunc(prLog(t, w), func(l string) bool { return strings.Contains(l, "replied on thread PRRT_1 on frontend#5") }) {
+		t.Fatalf("posted %v, log %v", gh.posted, prLog(t, w))
+	}
+
+	// One GitHub won't take.
+	task = draft()
+	refuse = true
+	if _, err := w.AnswerTask("cache", task.N, AsYou, mission.ReplyPost); err != nil {
+		t.Fatal(err)
+	}
+	hold <- struct{}{}
+	q.Wait()
+	m := mustLoad(t, w, "cache")
+	again := m.Asking()
+	if m.Replies[1].Posted != nil || again == nil || again.Verb != mission.TaskReply || again.Reply != 2 ||
+		!strings.Contains(again.Text, "couldn't be posted: could not post the reply on thread PRRT_1 on frontend#5: the thread is resolved") {
+		t.Fatalf("refused: %+v, asked %+v", m.Replies[1], again)
+	}
+	if left, _ := outbox.In(w.Root(), ""); len(left) != 0 {
+		t.Errorf("left in the outbox: %+v", left)
 	}
 }

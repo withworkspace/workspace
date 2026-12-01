@@ -180,7 +180,10 @@ func (w *Workspace) AnswerConversation(sc doc.Scope, id string) error {
 	// this run, its reply recorded, however the run ends.
 	planner := !sc.IsWorkspace() && isPlannerTalk(c)
 	if planner {
-		defer w.Missions.EndPlanning(sc.Mission, id) //nolint:errcheck // a mark
+		defer func() {
+			w.Missions.EndPlanning(sc.Mission, id) //nolint:errcheck // a mark
+			w.tell(sc.Mission, mission.StepEvent{Kind: mission.StepTurnEnded}, AsWS)
+		}()
 	}
 	for range r.turns {
 		c, err := store.Load(id)
@@ -192,6 +195,7 @@ func (w *Workspace) AnswerConversation(sc doc.Scope, id string) error {
 		}
 		if planner {
 			w.Missions.StartPlanning(sc.Mission, id) //nolint:errcheck // a mark
+			w.tell(sc.Mission, mission.StepEvent{Kind: mission.StepTurnBegan}, AsWS)
 		}
 		a.c, a.block, a.above, a.around = c, c.Working(), "", ""
 		if r.skip != nil {

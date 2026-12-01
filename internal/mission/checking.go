@@ -86,16 +86,16 @@ func (s Store) ClearChecking(slug string, n int) error {
 // checkingHeadline is ws checking step st, crew id's done: what's running
 // now, when it's known, or that it's checking.
 func checkingHeadline(st StageState, id string, c *Checking, now time.Time) Headline {
-	h := Headline{Court: CourtAgent, Kind: KindChecking, Label: "… checking", By: "ws",
+	h := Headline{Yield: busyYield(time.Time{}), Path: stepPath(st.N, "checking"), Kind: KindChecking, Label: "… checking", By: "ws",
 		Text:   fmt.Sprintf("Checking step %d: %s reported done", st.N, id),
 		Action: Action{Label: "nothing to do"}}
 	if !c.liveFor(st.N, id, now) {
 		return h
 	}
-	h.Since, h.Checking = c.Since, c
+	h.Since, h.Checking, h.Yield.Until = c.Since, c, c.Until
 	so := fmt.Sprintf("%s so far (limit %s)", Elapsed(now.Sub(c.Since)), FormatLimit(c.Timeout()))
 	if c.Judging() {
-		h.Label = "… judging"
+		h.Label, h.Yield = "… judging", agentYield("judge", c.Until)
 		who := firstNonEmpty(c.Judge, "the judge")
 		h.Text = fmt.Sprintf("%s%s is reading %s of step %d: %s", strings.ToUpper(who[:1]), who[1:], CheckNumbers(c.Judged), st.N, so)
 		return h

@@ -187,6 +187,7 @@ func (w *Workspace) missionItem(ws *workspace.Workspace, idx PRIndex, m *mission
 	snap := MissionSnapshot(v, brief, events, rrs, docThreadCourt(ws, v, brief, talks, threads), off)
 	hs := mission.Resolve(snap)
 	it.Headline, it.At = hs[0], snap.Position()
+	w.noteMachine(snap)
 	it.Act = leadAct(snap, hs, talks)
 	it.YourTurn = yourTurns(threads)
 	for _, c := range v.Capsules {
@@ -262,6 +263,10 @@ func MissionUpdated(store mission.Store, slug string) time.Time {
 // MissionDetail is a mission as its page shows it.
 type MissionDetail struct {
 	MissionView
+	// Machine is it read as a machine (mission.MachineOf): its route's
+	// phase, what its step's record keeps, and what's wrong with it as
+	// one.
+	Machine mission.Machine
 	// GitHub: what GitHub said of its capsules' pull requests is in it,
 	// as last asked. Until it has answered for each of its repos, a
 	// capsule with none may yet have one.
@@ -379,6 +384,7 @@ func (w *Workspace) Mission(slug string) (*MissionDetail, error) {
 	}
 	snap := MissionSnapshot(v, d.Brief, tail, d.ReReviews, DocThreadCourt(ws, v, d.Brief), !w.Config().OrchestratorEnabled())
 	d.Headlines, d.At, d.Z = mission.Resolve(snap), snap.Position(), m.Z(d.Brief)
+	d.Machine = mission.MachineOf(snap)
 	d.Cards = mission.CardsOf(snap, d.Headlines)
 	if states, _ := m.StageProgress(d.Brief); !(len(states) == 1 && states[0].Implicit) {
 		d.Stages = states

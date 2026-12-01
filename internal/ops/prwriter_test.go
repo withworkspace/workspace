@@ -75,8 +75,17 @@ func TestWritingPR_HoldsItsPlace(t *testing.T) {
 	}
 	_, err = w.WritePR("cache", "frontend/one", AsCrew("c1"))
 	refusedWith(t, err, "not-yours")
+	// One written for you to read is marked as being written for as
+	// long as the PR writer's at it, and not while another's being
+	// written; however it comes out, the mark goes.
+	_, err = w.WritePR("cache", "frontend/one", AsYou)
+	refusedWith(t, err, "writing")
 	w.Missions.EndWritingPR("cache", "frontend/one")
 	if m, _ := w.Missions.Load("cache"); len(m.WritingPRs) != 0 {
 		t.Errorf("still marked: %+v", m.WritingPRs)
+	}
+	w.WritePR("cache", "frontend/one", AsYou) //nolint:errcheck // no PR writer here: it can't be written
+	if m, _ := w.Missions.Load("cache"); len(m.WritingPRs) != 0 {
+		t.Errorf("written for you, and still marked: %+v", m.WritingPRs)
 	}
 }

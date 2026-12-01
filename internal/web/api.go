@@ -221,7 +221,13 @@ type Mission struct {
 // Headline is where a mission stands (mission.Headline): whose court it's
 // in, in a sentence, and the one action that moves it on.
 type Headline struct {
-	Court  mission.Court `json:"court"` // agent, you, outside; "" when archived
+	Court mission.Court `json:"court"` // agent, you, outside; "" when archived
+	// Yield is how it waits, which its court follows from (ask, look or
+	// do: yours; agent or busy: the agents'; outside), and Path where it
+	// was raised: on the mission's route (route/step:3/checking) or
+	// beside it (crew:c2, doc:<ref>).
+	Yield  string        `json:"yield,omitempty"`
+	Path   string        `json:"path,omitempty"`
 	Kind   string        `json:"kind"`  // crew-asks, flag, merge, awaiting-review…
 	Group  HeadlineGroup `json:"group"` // needs-you, in-progress, waiting, up-next, past
 	Label  string        `json:"label"` // a few words, with a glyph: "? asks"

@@ -53,6 +53,7 @@ const (
 const (
 	ChecksPass     = "Pass it"
 	ChecksSendBack = "Send it back"
+	ChecksAgain    = "Check again"
 	TimeMore       = "More time"
 	TimeWrapUp     = "Wrap up"
 	ReplyPost      = "Post it"

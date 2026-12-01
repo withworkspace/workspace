@@ -1,10 +1,14 @@
 package ops
 
 import (
+	"encoding/json"
+	"errors"
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/withworkspace/workspace/internal/mission"
+	"github.com/withworkspace/workspace/internal/outbox"
 )
 
 // Replies on a mission's pull requests: crew, resumed to answer what
@@ -112,8 +116,106 @@ func (w *Workspace) DraftReply(slug, prRef, thread, to, text string, by Actor) (
 	return out, nil
 }
 
-// postReply posts a reply drafted on a mission's pull request, as you.
+// A reply you said to post is posted behind, where there's an outbox
+// (the daemon's): it's kept as posted and its question closed as you
+// answer, and GitHub is told from the outbox. One GitHub won't take is a
+// draft again, asked of you again with why.
+
+// replyKind is the outbox's kind for it.
+const replyKind = "pr-reply"
+
+// replyOp is a reply to post, as the outbox keeps it.
+type replyOp struct {
+	Mission string `json:"mission"`
+	Reply   int    `json:"reply"`
+	By      string `json:"by,omitempty"`
+}
+
+// RepliesBehind has the replies you said to post sent from q.
+func (w *Workspace) RepliesBehind(q *outbox.Queue) {
+	q.Handle(replyKind, outbox.Kind{Send: w.sendReplyOp, Settled: w.repliesSettled})
+}
+
+func replyOf(it outbox.Item) (replyOp, bool) {
+	var op replyOp
+	return op, json.Unmarshal(it.Op, &op) == nil && op.Mission != "" && op.Reply > 0
+}
+
+func (w *Workspace) sendReplyOp(it outbox.Item) error {
+	op, ok := replyOf(it)
+	if !ok {
+		return errors.New("could not read the reply to post")
+	}
+	m, err := w.Missions.Load(op.Mission)
+	if err != nil {
+		return err
+	}
+	r, ok := m.ReplyByN(op.Reply)
+	if !ok {
+		return fmt.Errorf("mission %s has no reply %d", op.Mission, op.Reply)
+	}
+	return w.sendReply(r)
+}
+
+// repliesSettled says what came of the replies sent: one posted is in the
+// log as replied; one that wasn't is a draft again, and yours to say of
+// again, with why. It isn't kept to send again by itself: twice is two.
+func (w *Workspace) repliesSettled(_ string, sent, failed []outbox.Item) {
+	for _, it := range slices.Concat(sent, failed) {
+		op, ok := replyOf(it)
+		if !ok {
+			continue
+		}
+		m, err := w.Missions.Load(op.Mission)
+		if err != nil {
+			continue
+		}
+		r, ok := m.ReplyByN(op.Reply)
+		if !ok {
+			continue
+		}
+		repo, _, _ := strings.Cut(r.PR, "#")
+		if it.State != outbox.Failed {
+			w.Missions.AppendLogAfter(op.Mission, mission.Event{Kind: mission.EventPR, What: mission.PREventReplied, Repo: repo, Crew: firstNonEmpty(op.By, "you"),
+				Text: fmt.Sprintf("replied on %s, to %s: %s", r.Where(), firstNonEmpty(r.To, "the thread"), clipString(oneLine(r.Text), 200))})
+			continue
+		}
+		why := firstNonEmpty(strings.TrimSpace(it.Error), "no reason given")
+		logFailed(w.Missions.UnpostReply(op.Mission, r.N))
+		task := fmt.Sprintf("The reply on %s, to %s, couldn't be posted: %s. “%s” Post as you?", r.Where(), firstNonEmpty(r.To, "the thread"), strings.TrimSuffix(why, "."), clipString(oneLine(r.Text), 600))
+		_, err = w.Missions.OpenTask(op.Mission, mission.Task{Verb: mission.TaskReply, Text: task, Reply: r.N, Options: []string{mission.ReplyPost, mission.ReplyDont}, By: "ws"})
+		logFailed(err)
+		if q := w.opts.Outbox; q != nil {
+			logFailed(q.Drop(it.ID))
+		}
+	}
+}
+
+// postReply posts a reply drafted on a mission's pull request, as you:
+// behind, where there's an outbox, and there and then where there isn't.
 func (w *Workspace) postReply(slug string, r mission.Reply, by Actor) error {
+	if q := w.opts.Outbox; q != nil {
+		if err := w.Missions.SettleReply(slug, r.N, true); err != nil {
+			return wrap(err)
+		}
+		if _, err := q.Add("reply "+r.PR, replyKind, "your reply on "+r.Where(), replyOp{Mission: slug, Reply: r.N, By: by.By()}); err != nil {
+			logFailed(w.Missions.UnpostReply(slug, r.N))
+			return fmt.Errorf("could not keep the reply to post: %w", err)
+		}
+		return nil
+	}
+	if err := w.sendReply(r); err != nil {
+		return err
+	}
+	repo, _, _ := strings.Cut(r.PR, "#")
+	logFailed(w.Missions.SettleReply(slug, r.N, true))
+	w.Missions.AppendLogAfter(slug, mission.Event{Kind: mission.EventPR, What: mission.PREventReplied, Repo: repo, Crew: by.By(),
+		Text: fmt.Sprintf("replied on %s, to %s: %s", r.Where(), firstNonEmpty(r.To, "the thread"), clipString(oneLine(r.Text), 200))})
+	return nil
+}
+
+// sendReply posts the reply on GitHub.
+func (w *Workspace) sendReply(r mission.Reply) error {
 	repo, number, err := w.ParsePRRef(r.PR)
 	if err != nil {
 		return err
@@ -134,9 +236,6 @@ func (w *Workspace) postReply(slug string, r mission.Reply, by Actor) error {
 	if err != nil {
 		return fmt.Errorf("could not post the reply on %s: %w", r.Where(), err)
 	}
-	logFailed(w.Missions.SettleReply(slug, r.N, true))
-	w.Missions.AppendLogAfter(slug, mission.Event{Kind: mission.EventPR, What: mission.PREventReplied, Repo: repo, Crew: by.By(),
-		Text: fmt.Sprintf("replied on %s, to %s: %s", r.Where(), firstNonEmpty(r.To, "the thread"), clipString(oneLine(r.Text), 200))})
 	return nil
 }
 
@@ -154,6 +253,9 @@ func (w *Workspace) answerReply(m *mission.Mission, t mission.Task, by Actor, te
 			return out, true, err
 		}
 		out.Next = "posted on " + r.Where()
+		if w.opts.Outbox != nil {
+			out.Next = "posting on " + r.Where()
+		}
 	case strings.EqualFold(text, mission.ReplyDont):
 		if err := w.Missions.SettleReply(m.Slug, r.N, false); err != nil {
 			return out, true, wrap(err)

@@ -63,6 +63,9 @@ type Workspace struct {
 	caps capsuleKeeper
 	// runs is where every run stands, kept by the daemon (runskeeper.go).
 	runsKept runs.Keeper
+	// machine is the problems the daemon has said of each mission read as
+	// a machine (machine.go).
+	machine machineSaid
 	// overview is each mission's row in the workspace's view, kept till
 	// what it's built from moves (overview_kept.go).
 	overview keptOverview
@@ -212,6 +215,8 @@ func Open(root string, o Options) *Workspace {
 	w.loaded()
 	if o.Outbox != nil {
 		w.PutAwayBehind(o.Outbox)
+		w.MergeBehind(o.Outbox)
+		w.RepliesBehind(o.Outbox)
 	}
 	// Held for the process's life (the daemon's), its way of finding names
 	// stands: a workspace loaded for a moment after it, with its index cold,

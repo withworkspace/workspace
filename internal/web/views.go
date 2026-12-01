@@ -416,7 +416,7 @@ func workingAgain(c mission.Crew) bool {
 // headline is a headline as the API serves it.
 func headline(h mission.Headline) Headline {
 	w := Headline{
-		Court: h.Court, Kind: string(h.Kind), Label: h.Label, Text: h.Text, By: h.By,
+		Court: h.Court, Yield: string(h.Yield.Kind), Path: h.Path, Kind: string(h.Kind), Label: h.Label, Text: h.Text, By: h.By,
 		Group:  HeadlineGroup(strings.ToLower(strings.ReplaceAll(mission.GroupNames[h.Group()], " ", "-"))),
 		Action: Action{Verb: string(h.Action.Verb), Label: h.Action.Label, Target: h.Action.Target, URL: h.Action.URL, Options: h.Action.Options},
 	}

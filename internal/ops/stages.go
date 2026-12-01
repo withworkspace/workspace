@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"slices"
 	"strings"
-	"time"
 
 	"github.com/withworkspace/workspace/internal/conversation"
 	"github.com/withworkspace/workspace/internal/mission"
@@ -40,21 +39,16 @@ func (a Accepted) String() string {
 // kept as a decision too: the crew after are told those.
 func (w *Workspace) AcceptStage(slug string, by Actor, why string) (Accepted, error) {
 	why = strings.TrimSpace(why)
-	m, wait, atWait := w.waitAt(slug)
-	var began time.Time
-	if atWait {
-		began = w.stepBegan(m, wait.N)
+	if _, st, _, _, _, ok := w.machineStep(slug); ok && !st.Held() && (by.Kind == You || by.Kind == Orchestrator) {
+		// A step whose kind is a machine: accepting it is its kind's to
+		// act on (a Wait keeps what you said of it, and settles what the
+		// orchestrator asked at it meanwhile).
+		adv, err := w.advance(slug, st.N, mission.StepEvent{Kind: mission.StepAccepted, Text: why}, by)
+		if !errors.Is(err, errStepMoved) {
+			return adv.Accepted, err
+		}
 	}
-	acc, err := w.acceptStage(slug, by, why)
-	if err == nil && atWait && by.IsYou() && why != "" {
-		w.waitNote(slug, wait, by, why)
-	}
-	if err == nil && atWait {
-		// What the orchestrator asked at the Wait (has it happened, what
-		// to do meanwhile) is settled by its passing.
-		w.settleAsked(m, wait.N, began, "marked done")
-	}
-	return acc, err
+	return w.acceptStage(slug, by, why)
 }
 
 // acceptStage is AcceptStage, for a why that's ws's own words.
@@ -129,7 +123,7 @@ func orchestratorMayAccept(store mission.Store, m *mission.Mission) error {
 		return refused("checkpoint", "step %d waits on the user, for something they do themselves: only they say it's done (ws has asked them). There's nothing for you to do until they have: note that it waits for them", cur.N)
 	}
 	if cur.Step.Watched() && !cur.Watch().Met() {
-		return refused("watched", "step %d is watched: ws runs its check (%s) every few minutes, and passes the step once it's met (%s). There's nothing for you to accept: note what it waits on", cur.N, waitCommands(cur), firstNonEmpty(cur.Watch().Summary(), "it hasn't looked yet"))
+		return refused("watched", "step %d is watched: ws runs its check (%s) every few minutes, and passes the step once it's met (%s). There's nothing for you to accept: note what it waits on", cur.N, mission.WaitCommands(cur), firstNonEmpty(cur.Watch().Summary(), "it hasn't looked yet"))
 	}
 	switch cur.Step.Who {
 	case mission.WhoYou:
@@ -243,15 +237,17 @@ func (w *Workspace) afterAccept(slug string, acc mission.StageState, states []mi
 	return w.reachStep(m, acc, next)
 }
 
-// reachStep is the mission reaching a stage, or a step of its plan, by its
-// kind (steps.go): crew are started on Work; you're asked at Review,
-// Decide and Land; the planner is asked to write the steps after its own,
-// and ws passes it once it has; ws opens an Open Pull Request step's pull
-// request, and passes the step when it merges; a Wait is yours to do, or
-// waited for, and watched where it has checks (waits.go). It says what it
+// reachStep is the mission reaching a stage, or a step of its plan. A
+// step of a plan is a machine, by its kind (mission.KindFor): it begins
+// in the phase its kind says, and ws does what the kind asks for
+// (enterStep): crew started on Work and Verify; you asked at Review,
+// Decide and Land; the planner asked to write the steps after its own; a
+// pull request opened at Open Pull Request; a Wait yours to do, or waited
+// for; and one that waits for a call to start held until it's made. A
+// brief's stage, with no plan, has crew started on it. It says what it
 // did.
 func (w *Workspace) reachStep(m *mission.Mission, acc, next mission.StageState) string {
-	if next.Step == nil {
+	if _, ok := mission.KindFor(next); !ok {
 		return w.startStage(m, next)
 	}
 	done := ""
@@ -261,31 +257,7 @@ func (w *Workspace) reachStep(m *mission.Mission, acc, next mission.StageState) 
 			done = fmt.Sprintf("Step %d is skipped. ", acc.N)
 		}
 	}
-	if next.Held() {
-		// It applies only if, or runs in each of several repos: whoever
-		// makes the call starts it (steprun.go).
-		return w.holdStep(m, done, next)
-	}
-	switch next.Step.Type {
-	case mission.StepReview, mission.StepDecide, mission.StepLand:
-		return w.askAtStep(m, done, next)
-	case mission.StepPlan:
-		said, err := w.plannerAtStep(m, done, next)
-		if err == nil {
-			return said
-		}
-		// The planner can't be asked: the user writes what's after it.
-		text := fmt.Sprintf("%sStep %d is the planner's: %s Could not ask the planner (%v): write the next steps in the plan, then go on.", done, next.N, sentence(next.Plain()), err)
-		if _, err := w.Missions.AskAtStep(m.Slug, mission.TaskApprove, text, next.N); err != nil {
-			return "could not ask the user: " + err.Error()
-		}
-		return fmt.Sprintf("could not ask the planner at step %d: asking the user to write the next steps", next.N)
-	case mission.StepWait:
-		return w.reachWait(m, done, next)
-	case mission.StepOpenPR:
-		return w.openPRStep(m, next, done)
-	}
-	return w.startStage(m, next)
+	return w.enterStep(m, done, next)
 }
 
 // reviewHere is what a checkpoint asks of you besides going on, when the
@@ -548,13 +520,10 @@ func (w *Workspace) AnswerTask(slug string, n int, by Actor, text string) (Answe
 			return out, err
 		}
 	}
-	if t.Step > 0 && t.Verb == mission.TaskDo {
-		if out, ok, err := w.answerWait(m, t, by, text); ok || err != nil {
-			return out, err
-		}
-	}
-	if t.Step > 0 && (t.Verb == mission.TaskChecks || t.Verb == mission.TaskTime) {
-		if out, ok, err := w.answerAtWork(m, t, by, text); ok || err != nil {
+	if t.Step > 0 {
+		// Raised at a step: answered there, by its kind (answerAtStep),
+		// where the answer's one its kind asked for.
+		if out, ok, err := w.answerAtStep(m, t, by, text); ok || err != nil {
 			return out, err
 		}
 	}
@@ -632,69 +601,6 @@ func (w *Workspace) AnswerTask(slug string, n int, by Actor, text string) (Answe
 		}
 	}
 	return out, nil
-}
-
-// answerAtWork answers a Work step's task with one of the answers it
-// suggests: its checks' (pass it, send it back) or its limit's (more time,
-// wrap up). Anything else is answered as at any step of yours (ok false):
-// a decision, for the orchestrator, the step staying yours.
-func (w *Workspace) answerAtWork(m *mission.Mission, t mission.Task, by Actor, text string) (Answered, bool, error) {
-	is := func(answers ...string) bool {
-		for _, a := range answers {
-			if strings.EqualFold(text, a) {
-				return true
-			}
-		}
-		return false
-	}
-	out := Answered{Slug: m.Slug}
-	closeTask := func() error {
-		_, _, err := w.Missions.AnswerTask(m.Slug, t.N, text, by.By(), false)
-		return wrap(err)
-	}
-	switch {
-	case t.Verb == mission.TaskChecks && is(mission.ChecksPass, mission.CheckInGoOn):
-		// Your answer is kept, and the question stays open until the
-		// step has passed (which closes it): one that couldn't be passed
-		// is still yours to pass, with why it couldn't.
-		if _, _, err := w.Missions.AnswerTask(m.Slug, t.N, text, by.By(), true); err != nil {
-			return out, true, wrap(err)
-		}
-		acc, err := w.AcceptStage(m.Slug, by, "passed by the user, checks as they were")
-		if err != nil {
-			return out, true, err
-		}
-		out.Next = acc.Next
-	case t.Verb == mission.TaskChecks && is(mission.ChecksSendBack):
-		if err := closeTask(); err != nil {
-			return out, true, err
-		}
-		said, err := w.SendBack(m.Slug, t.Step, by)
-		if err != nil {
-			return out, true, err
-		}
-		out.Next = said
-	case t.Verb == mission.TaskTime && is(mission.TimeMore):
-		if err := closeTask(); err != nil {
-			return out, true, err
-		}
-		said, err := w.MoreTime(m.Slug, t.Step, 0, by)
-		if err != nil {
-			return out, true, err
-		}
-		out.Next = said
-	case t.Verb == mission.TaskTime && is(mission.TimeWrapUp):
-		if err := closeTask(); err != nil {
-			return out, true, err
-		}
-		out.Next = w.wrapUp(m.Slug, t.Step, by)
-	case is(mission.CheckInNotYet):
-		out.Next = fmt.Sprintf("step %d stays yours", t.Step)
-	default:
-		return out, false, nil
-	}
-	w.youActed(m.Slug, by)
-	return out, true, nil
 }
 
 // Dismissed is a mission's question, the crew queued for you, or the

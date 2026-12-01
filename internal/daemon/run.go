@@ -151,7 +151,7 @@ func Run(cfg Config) (restart bool, err error) {
 	s.OnCrewEnded = func(spec crew.Spec, exit string, stopped bool) {
 		// Crew's end is an event the orchestrator may look at (it does
 		// when crew ended by themselves).
-		d.w.Notify(spec.Slug, mission.OrchestratorEvent{Crew: spec.CrewID, Trigger: "ended", Stopped: stopped})
+		d.w.CrewEnded(spec.Slug, spec.CrewID, stopped)
 		d.pokeRuns() // runs their session owned
 	}
 	s.TrustFolders = func() bool {
@@ -170,6 +170,7 @@ func Run(cfg Config) (restart bool, err error) {
 	}
 	records.SetHold(s.Hold) // a command's connection keeps the daemon up, as a page does
 	reconcileJobs(root, d.jobs, s.Log.Printf)
+	d.w.Restarted() // each mission's step, of what went with the server before
 	d.plugins.Answer = d.answerPlugin
 	if ln, err := d.plugins.Listen(); err != nil {
 		s.Log.Printf("plugins: commands can't reach them: %v", err)

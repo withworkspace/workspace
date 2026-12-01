@@ -169,9 +169,9 @@ func buildMissionViews(g capsuleGit, ws *workspace.Workspace, prs PRIndex, missi
 			} else if seen := c.SeenPR; seen != nil && seen.Number > 0 && !seen.Merged && !seen.Closed {
 				cv.LastSeen = &mission.PRFacts{
 					Capsule: c.Repo + "/" + c.Name, Ref: fmt.Sprintf("%s#%d", c.Repo, seen.Number),
-					Review: seen.Review, Checks: seen.Checks, Conflict: seen.Conflict, Blocked: seen.Blocked,
+					Review: seen.Review, Checks: seen.Checks, Conflict: seen.Conflict, Blocked: seen.Blocked, MergeUnknown: seen.Unknown,
 					// Nothing seen of how it stands: it's only been opened.
-					Unasked: seen.Review == "" && seen.Checks == "" && !seen.Conflict && !seen.Blocked,
+					Unasked: !seen.Asked && seen.Review == "" && seen.Checks == "" && !seen.Conflict && !seen.Blocked,
 				}
 				if web := ws.RemoteOf(c.Repo).URL(); web != "" {
 					cv.LastSeen.URL = fmt.Sprintf("%s/pull/%d", web, seen.Number)
@@ -321,6 +321,21 @@ func (c *PRCache) Forget(repo string) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	delete(c.at, repo)
+}
+
+// Within has the repos' PRs asked of GitHub again when they're next
+// wanted, where they were last asked longer ago than d.
+func (c *PRCache) Within(repos []string, d time.Duration) {
+	if c == nil {
+		return
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	for _, r := range repos {
+		if time.Since(c.at[r]) > d {
+			delete(c.at, r)
+		}
+	}
 }
 
 // Get is the repos' PRs, fetching those not fetched lately, and waiting

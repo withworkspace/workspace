@@ -170,11 +170,11 @@ func TestChecks_WorkChangedWithCrewGoneIsYours(t *testing.T) {
 	commitIn(t, dir, "feat: evict what's stale")
 	w.Missions.EndCrew("cache", "c1", "exit 0")
 
-	said, ok := w.settleChecked("cache", "c1")
+	w.CrewEnded("cache", "c1", false)
 	m, _ := w.Missions.Load("cache")
 	task, open := m.StepTask(1)
-	if !ok || !open || task.Verb != mission.TaskChecks || !strings.Contains(task.Text, "The work changed since checks ran") {
-		t.Fatalf("settling said %q (%v), task %+v", said, ok, task)
+	if !open || task.Verb != mission.TaskChecks || !strings.Contains(task.Text, "The work changed since checks ran") {
+		t.Fatalf("their session over: task %+v", task)
 	}
 	if a, err := w.AnswerTask("cache", task.N, AsYou, mission.ChecksPass); err != nil || a.Next == "" {
 		t.Fatalf("passing it: %+v, %v", a, err)

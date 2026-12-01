@@ -1,6 +1,9 @@
 package mission
 
-import "fmt"
+import (
+	"fmt"
+	"time"
+)
 
 // A capsule's PR changes outside ws: checks go red, a reviewer asks for
 // changes, it merges. Whoever watches GitHub (the deck, the daemon)
@@ -22,10 +25,35 @@ type SeenPR struct {
 	Conflict bool `toml:"conflict,omitempty" json:"conflict,omitempty"`
 	// Blocked: its base branch's rules don't let it merge yet.
 	Blocked bool `toml:"blocked,omitempty" json:"blocked,omitempty"`
+	// Unknown: GitHub is still working out whether it merges cleanly.
+	Unknown bool `toml:"unknown,omitempty" json:"unknown,omitempty"`
+	// Asked: GitHub has said how it stands since ws opened it. Until it
+	// has, no review and no checks is nothing known; once it has, it's a
+	// pull request that needs neither.
+	Asked bool `toml:"asked,omitempty" json:"asked,omitempty"`
 	// Said is when the latest thing someone else said on it was, as far
 	// as ws has read what's said (at an Open Pull Request step): what's
 	// said after it is news.
 	Said string `toml:"said,omitempty" json:"said,omitempty"`
+}
+
+// SetMerging marks a capsule's (repo/name) pull request as being merged
+// by ws until until, or with a zero until, as no longer being.
+func (s Store) SetMerging(slug, capsule string, until time.Time) error {
+	_, err := s.Update(slug, func(m *Mission) error {
+		for i := range m.Capsules {
+			c := &m.Capsules[i]
+			if c.Repo+"/"+c.Name != capsule {
+				continue
+			}
+			c.Merging = nil
+			if !until.IsZero() {
+				c.Merging = &until
+			}
+		}
+		return nil
+	})
+	return err
 }
 
 // SeePR records what's now seen of a capsule's (repo/name) PR. It returns

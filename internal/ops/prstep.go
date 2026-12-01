@@ -32,6 +32,21 @@ func Watched(m *mission.Mission) bool {
 	return m.State != mission.Archived && m.State != mission.Parked
 }
 
+// WaitsOnGitHub reports whether a mission is at an Open Pull Request step
+// that waits on GitHub now, as its step keeps it.
+func WaitsOnGitHub(m *mission.Mission) bool {
+	if !Watched(m) || m.ToBrief() || m.Plan == nil {
+		return false
+	}
+	states, _ := m.StageProgress("")
+	st, ok := mission.CurrentStage(states)
+	if !ok || st.Step == nil || st.Step.Type != mission.StepOpenPR {
+		return false
+	}
+	p := st.Phase()
+	return p != nil && (p.Name == mission.PRStepOpen || p.Name == mission.PRStepAsking || p.Name == mission.PRStepMerging)
+}
+
 // WatchPRs notices what changed about the missions' PRs since they were
 // last seen, as views show them: it logs each change once, as an event of
 // its kind, and acts on it. A PR at its Open Pull Request step is the
@@ -150,10 +165,11 @@ func seenOf(m *mission.Mission, capsule string) *mission.SeenPR {
 // (closed without merging). It reports false when there's nothing to see.
 func (w *Workspace) sighting(c CapsuleView, prev *mission.SeenPR) (mission.SeenPR, bool) {
 	if c.PR != nil {
-		conflict, _ := merges(c.PR, prev)
+		conflict, unknown := merges(c.PR, prev)
 		return mission.SeenPR{Number: c.PR.Number, Merged: c.PRS == mission.PRMerged, Draft: c.PR.IsDraft && c.PRS != mission.PRMerged,
 			Review: c.PR.ReviewDecision, Checks: c.PR.StatusRollup, Conflict: conflict,
-			Blocked: c.PRS == mission.PROpen && c.PR.MergeState == "BLOCKED"}, true
+			Blocked: c.PRS == mission.PROpen && c.PR.MergeState == "BLOCKED",
+			Unknown: c.PRS == mission.PROpen && unknown, Asked: true}, true
 	}
 	gh := w.GitHub()
 	if prev == nil || prev.Merged || prev.Closed || gh == nil {
@@ -404,6 +420,15 @@ func (w *Workspace) MarkReady(slug, capsule string, by Actor) (string, error) {
 	gh := w.GitHub()
 	if gh == nil {
 		return "", refused("no-github", "could not mark the pull request ready: no GitHub access")
+	}
+	// The step's, for the moment GitHub takes: ws's, marking it ready,
+	// then where it stands (waiting for review; or as it was, if GitHub
+	// wouldn't).
+	if _, err := w.advance(m.Slug, cur.N, mission.StepEvent{Kind: mission.StepReadyAsked, Text: fmt.Sprintf("%s#%d", repo, seen.Number)}, by); err == nil {
+		defer func() {
+			_, err := w.advance(m.Slug, cur.N, mission.StepEvent{Kind: mission.StepSettled}, AsWS)
+			w.stepFailed(m.Slug, cur.N, "say its pull request was marked ready at", err)
+		}()
 	}
 	if err := gh.MarkReady(w.WS().RemoteOf(repo).Owner, w.WS().RemoteOf(repo).Name, seen.Number); err != nil {
 		return "", err

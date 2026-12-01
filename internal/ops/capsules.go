@@ -366,6 +366,13 @@ func (w *Workspace) land(repo, name string, by Actor, o workspace.LandOptions, q
 			return nil
 		}
 	}
+	// At its mission's Land step, it's ws's from here: landing, until
+	// it's landed and the step passed, or it's yours again.
+	passed := false
+	if owner != nil {
+		done := w.landingAt(owner.Slug, repo, name, by)
+		defer func() { done(passed) }()
+	}
 	landed, err := ws.Land(repo, name, o)
 	if err != nil {
 		return Landed{}, err
@@ -389,6 +396,7 @@ func (w *Workspace) land(repo, name string, by Actor, o workspace.LandOptions, q
 		}
 		w.youActed(owner.Slug, by)
 		w.passOnLand(owner.Slug, repo, name)
+		passed = true
 	}
 	if workspace.GitRevParse(dir, "HEAD") != landed.Head {
 		out.BurnErr = fmt.Errorf("%s/%s moved during landing", repo, name)

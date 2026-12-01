@@ -360,7 +360,11 @@ func (w *Workspace) instanceDone(slug string, st mission.StageState, capsule, by
 		cur, _ := currentStep(w.Missions, m)
 		return fmt.Sprintf("step %d done in %s, still running in %s", st.N, in.Repo, strings.Join(cur.InstancesLeft(), ", "))
 	}
-	if said := w.passStep(slug, st.N, by, why+", in every repo", st.Step.Type); said != "" {
+	said, err := w.passed(slug, st.N, by, why+", in every repo", st.Step.Type)
+	switch {
+	case err != nil:
+		return fmt.Sprintf("could not pass step %d: %v", st.N, err)
+	case said != "":
 		return said
 	}
 	return fmt.Sprintf("step %d done in every repo", st.N)

@@ -116,6 +116,9 @@ func (w *Workspace) Orchestrate(r OrchestratorRun) error {
 	crewID, trigger, model := r.Crew, r.Trigger, r.Model
 	prompt := orchestrator.Prompt(in)
 	what := orchestrator.Describe(crewID, trigger)
+	if !r.Since.IsZero() {
+		logFailed(store.OrchestratingFrom(m.Slug, r.Since, orchestrator.RunFor()))
+	}
 	if r.Since.IsZero() { // run by hand: mark it underway here
 		if run, err := store.StartOrchestrating(m.Slug, what, orchestrator.RunFor()); err == nil {
 			defer func() { logFailed(store.EndOrchestrating(m.Slug, run)) }()

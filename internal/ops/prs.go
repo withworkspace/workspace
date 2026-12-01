@@ -422,3 +422,9 @@ func (w *Workspace) reviews() (*pulls.Service, error) {
 // WatchPRsEvery is how often the daemon looks at the missions' pull
 // requests, and asks GitHub of the Reviews page's while one's open.
 const WatchPRsEvery = 2 * time.Minute
+
+// WatchPRsSoon is how often it looks at the pull requests of a mission
+// that's at its Open Pull Request step waiting on GitHub (its checks, a
+// review, a merge ws asked for): what GitHub says next is what moves the
+// mission, so it isn't left two minutes to be noticed.
+const WatchPRsSoon = 30 * time.Second
