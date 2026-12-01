@@ -767,7 +767,11 @@ func (s Snapshot) Headlines() []Headline {
 		}
 		break
 	}
-	if c := m.Conclude; c != nil && c.Ending != "" {
+	if c := m.Conclude; c != nil && s.orchestrating() {
+		// An ending's suggested, and the orchestrator's run is still
+		// under way: it has its turn first, and what it suggested landed
+		// ws ends itself as the run finishes. Yours once it's over.
+	} else if c != nil && c.Ending != "" {
 		add(concludeHeadline(*c))
 	} else if c != nil && s.State != Landed {
 		// Suggested before missions had endings: it only looks finished.

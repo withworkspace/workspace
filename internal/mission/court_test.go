@@ -119,6 +119,10 @@ func TestResolve_EveryMissionIsInOneCourt(t *testing.T) {
 			s.M.Crew = []Crew{{ID: "c1", Status: CrewDone, Ended: ago(time.Hour)}}
 			s.CapsulesLanded = true
 		}, court: CourtYou, kind: KindWrapUp, group: GroupNeedsYou, verb: VerbEnd, text: "All steps done and work merged"},
+		{name: "an ending suggested, the orchestrator's run still under way", state: Active, edit: func(s *Snapshot) {
+			s.M.Conclude = &Conclusion{Ending: EndLanded, Text: "Merged.", By: "orchestrator", Z: []ZCheck{{Z: "Merged.", Met: true, How: "api#88"}}}
+			s.M.Orchestrating = &OrchestratorRun{For: "a change to a PR", Since: now.Add(-10 * time.Second), Until: now.Add(time.Minute)}
+		}, court: CourtAgent, kind: KindDeciding, group: GroupInProgress, text: "looking at a change to a PR"},
 		{name: "an ending suggested", state: Active, edit: func(s *Snapshot) {
 			s.M.Conclude = &Conclusion{Ending: EndAnswered, Text: "Not a bug.", By: "orchestrator", Z: []ZCheck{{Z: "Product told.", Met: true, How: "in the handoff"}}}
 		}, court: CourtYou, kind: KindWrapUp, group: GroupNeedsYou, verb: VerbEnd, text: "Ready to end, answered (at Z: 1 of 1 met): Not a bug."},
