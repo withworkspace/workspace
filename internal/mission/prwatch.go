@@ -31,10 +31,65 @@ type SeenPR struct {
 	// has, no review and no checks is nothing known; once it has, it's a
 	// pull request that needs neither.
 	Asked bool `toml:"asked,omitempty" json:"asked,omitempty"`
+	// Head is its head commit, and HeadAt when ws first saw it there (or
+	// opened it, its head not yet seen): "" for one that was there before
+	// ws looked, which is taken as long since.
+	Head   string `toml:"head,omitempty" json:"head,omitempty"`
+	HeadAt string `toml:"head_at,omitempty" json:"headAt,omitempty"`
+	// Unlisted: it has no checks, and its head is newer than GitHub takes
+	// to list them (ChecksListedWithin). That's nothing known of its
+	// checks yet, not a pull request with none.
+	Unlisted bool `toml:"unlisted,omitempty" json:"unlisted,omitempty"`
 	// Said is when the latest thing someone else said on it was, as far
 	// as ws has read what's said (at an Open Pull Request step): what's
 	// said after it is news.
 	Said string `toml:"said,omitempty" json:"said,omitempty"`
+}
+
+// ChecksListedWithin is how long after a pull request gets a head commit
+// its having no checks says nothing: GitHub lists a commit's checks a few
+// seconds after it's pushed (5 to 7, measured, for Actions), and until it
+// has, one whose checks are about to run reads the same as one with none.
+const ChecksListedWithin = time.Minute
+
+// OpenedPR is what's seen of a pull request ws has just opened, at at:
+// its number, and that its head is new.
+func OpenedPR(number int, draft bool, at time.Time) SeenPR {
+	return SeenPR{Number: number, Draft: draft, HeadAt: at.UTC().Format(time.RFC3339)}
+}
+
+// WithHead is a sighting of an open or merged pull request (now) with
+// what it says of its head commit, after what was seen before (prev, nil
+// for nothing): the head, since when ws has known it there, and whether
+// it's too new for no checks to mean none (Unlisted, of one that's open).
+func (now SeenPR) WithHead(prev *SeenPR, head string, open bool, at time.Time) SeenPR {
+	now.Head = head
+	switch {
+	case prev == nil || prev.Number != now.Number:
+		// One ws is seeing for the first time: its head was there before.
+	case prev.Head == head || prev.Head == "":
+		// The head it had, or the first seen of one ws opened.
+		now.HeadAt = prev.HeadAt
+	default:
+		now.HeadAt = at.UTC().Format(time.RFC3339)
+	}
+	since, err := time.Parse(time.RFC3339, now.HeadAt)
+	now.Unlisted = open && now.Checks == "" && err == nil && at.Sub(since) < ChecksListedWithin
+	return now
+}
+
+// ChecksUnlisted is whether a pull request (number, at head) that GitHub
+// lists no checks for is too new for that to mean it has none, going by
+// what was last seen of it: as seen, at the head seen, and so of a head
+// that's moved since, or that ws opened and hasn't seen yet.
+func (p *SeenPR) ChecksUnlisted(number int, head string) bool {
+	if p == nil || p.Number != number {
+		return false
+	}
+	if p.Head == head {
+		return p.Unlisted
+	}
+	return p.Head != "" || p.HeadAt != ""
 }
 
 // SetMerging marks a capsule's (repo/name) pull request as being merged
