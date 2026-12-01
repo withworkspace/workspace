@@ -150,10 +150,11 @@ func seenOf(m *mission.Mission, capsule string) *mission.SeenPR {
 // (closed without merging). It reports false when there's nothing to see.
 func (w *Workspace) sighting(c CapsuleView, prev *mission.SeenPR) (mission.SeenPR, bool) {
 	if c.PR != nil {
-		conflict, _ := merges(c.PR, prev)
+		conflict, unknown := merges(c.PR, prev)
 		return mission.SeenPR{Number: c.PR.Number, Merged: c.PRS == mission.PRMerged, Draft: c.PR.IsDraft && c.PRS != mission.PRMerged,
 			Review: c.PR.ReviewDecision, Checks: c.PR.StatusRollup, Conflict: conflict,
-			Blocked: c.PRS == mission.PROpen && c.PR.MergeState == "BLOCKED", Asked: true}, true
+			Blocked: c.PRS == mission.PROpen && c.PR.MergeState == "BLOCKED",
+			Unknown: c.PRS == mission.PROpen && unknown, Asked: true}, true
 	}
 	gh := w.GitHub()
 	if prev == nil || prev.Merged || prev.Closed || gh == nil {

@@ -169,7 +169,7 @@ func buildMissionViews(g capsuleGit, ws *workspace.Workspace, prs PRIndex, missi
 			} else if seen := c.SeenPR; seen != nil && seen.Number > 0 && !seen.Merged && !seen.Closed {
 				cv.LastSeen = &mission.PRFacts{
 					Capsule: c.Repo + "/" + c.Name, Ref: fmt.Sprintf("%s#%d", c.Repo, seen.Number),
-					Review: seen.Review, Checks: seen.Checks, Conflict: seen.Conflict, Blocked: seen.Blocked,
+					Review: seen.Review, Checks: seen.Checks, Conflict: seen.Conflict, Blocked: seen.Blocked, MergeUnknown: seen.Unknown,
 					// Nothing seen of how it stands: it's only been opened.
 					Unasked: !seen.Asked && seen.Review == "" && seen.Checks == "" && !seen.Conflict && !seen.Blocked,
 				}

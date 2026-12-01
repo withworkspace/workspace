@@ -198,11 +198,12 @@ func generated(t *testing.T, r *rand.Rand) (Snapshot, string) {
 			"approved":       {Number: 7, Asked: true, Checks: "success", Review: "APPROVED"},
 			"conflicts":      {Number: 7, Asked: true, Conflict: true},
 			"blocked":        {Number: 7, Asked: true, Checks: "success", Blocked: true},
+			"merge unknown":  {Number: 7, Asked: true, Unknown: true},
 		}
-		how := pick("none", "opened", "needs nothing", "checks running", "checks failing", "changes asked", "in review", "approved", "conflicts", "blocked")
+		how := pick("none", "opened", "needs nothing", "checks running", "checks failing", "changes asked", "in review", "approved", "conflicts", "blocked", "merge unknown")
 		if p := seen[how]; p != nil {
 			m.Capsules[0].SeenPR = p
-			s.PRs = []PRFacts{{Capsule: "api/fix", Ref: "api#7", Review: p.Review, Checks: p.Checks, Conflict: p.Conflict, Blocked: p.Blocked, Unasked: !p.Asked}}
+			s.PRs = []PRFacts{{Capsule: "api/fix", Ref: "api#7", Review: p.Review, Checks: p.Checks, Conflict: p.Conflict, Blocked: p.Blocked, MergeUnknown: p.Unknown, Unasked: !p.Asked}}
 		}
 		say("pull request %s", how)
 	}
