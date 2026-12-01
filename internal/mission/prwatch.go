@@ -22,6 +22,8 @@ type SeenPR struct {
 	Conflict bool `toml:"conflict,omitempty" json:"conflict,omitempty"`
 	// Blocked: its base branch's rules don't let it merge yet.
 	Blocked bool `toml:"blocked,omitempty" json:"blocked,omitempty"`
+	// Unknown: GitHub is still working out whether it merges cleanly.
+	Unknown bool `toml:"unknown,omitempty" json:"unknown,omitempty"`
 	// Asked: GitHub has said how it stands since ws opened it. Until it
 	// has, no review and no checks is nothing known; once it has, it's a
 	// pull request that needs neither.

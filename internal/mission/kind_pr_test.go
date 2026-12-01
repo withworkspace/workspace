@@ -22,6 +22,7 @@ func TestPRStandOf(t *testing.T) {
 		{"checks running", SeenPR{Number: 5, Checks: "pending"}, PRStepOpen},
 		{"waiting for review", SeenPR{Number: 5, Checks: "success", Review: "REVIEW_REQUIRED"}, PRStepOpen},
 		{"held by its base's rules", SeenPR{Number: 5, Checks: "success", Blocked: true}, PRStepOpen},
+		{"GitHub still working out whether it merges", SeenPR{Number: 5, Asked: true, Unknown: true}, PRStepOpen},
 		{"approved, checks pass", SeenPR{Number: 5, Checks: "success", Review: "APPROVED"}, PRStepReady},
 		{"checks pass, no review needed", SeenPR{Number: 5, Checks: "success"}, PRStepReady},
 	} {
@@ -70,6 +71,18 @@ func TestPRKind(t *testing.T) {
 		{"open, nothing known of it", seen(SeenPR{Number: 5}), PRStepAsking, YieldBusy, "ws"},
 		{"checks running", seen(SeenPR{Number: 5, Checks: "pending"}), PRStepOpen, YieldOutside, "GitHub"},
 		{"checks failing", seen(SeenPR{Number: 5, Checks: "failure"}), PRStepRed, YieldDo, ""},
+		{"checks failing, the orchestrator looking", func(m *Mission) {
+			m.Capsules[0].SeenPR = &SeenPR{Number: 5, Checks: "failure"}
+			m.Orchestrating = &OrchestratorRun{For: "a change to a PR", Since: now.Add(-time.Second), Until: now.Add(time.Minute)}
+		}, PRStepDeciding, YieldAgent, RoleOrchestrator},
+		{"checks failing, the orchestrator's run past its time", func(m *Mission) {
+			m.Capsules[0].SeenPR = &SeenPR{Number: 5, Checks: "failure"}
+			m.Orchestrating = &OrchestratorRun{For: "a change to a PR", Since: now.Add(-time.Hour), Until: now.Add(-time.Minute)}
+		}, PRStepRed, YieldDo, ""},
+		{"ready to merge, the orchestrator looking at something else", func(m *Mission) {
+			m.Capsules[0].SeenPR = &SeenPR{Number: 5, Checks: "success", Review: "APPROVED"}
+			m.Orchestrating = &OrchestratorRun{For: "c1 (done)", Since: now.Add(-time.Second), Until: now.Add(time.Minute)}
+		}, PRStepReady, YieldDo, ""},
 		{"ready to merge", seen(SeenPR{Number: 5, Checks: "success", Review: "APPROVED"}), PRStepReady, YieldDo, ""},
 		{"another capsule's pull request isn't its own", func(m *Mission) { m.Capsules[1].SeenPR = &SeenPR{Number: 9, Checks: "failure"} }, PRStepYours, YieldAsk, ""},
 		{"nothing open, and nothing says why", nil, PRStepYours, YieldAsk, ""},
@@ -91,6 +104,25 @@ func TestPRKind(t *testing.T) {
 			t.Errorf("%s: moved, where it was: went to %+v", tc.name, next.Phase)
 		}
 	}
+	// Red while the orchestrator looks, it's the orchestrator's; its run
+	// past the time it had, with nothing written since, it's yours at the
+	// next tick.
+	looking := at(func(m *Mission) {
+		m.Capsules[0].SeenPR = &SeenPR{Number: 5, Checks: "failure"}
+		m.Orchestrating = &OrchestratorRun{For: "a change to a PR", Since: now.Add(-time.Second), Until: now.Add(time.Minute)}
+	})
+	deciding := prRests(looking)
+	if deciding.Name != PRStepDeciding || !deciding.Yield.Until.Equal(now.Add(time.Minute)) {
+		t.Fatalf("red, the orchestrator looking: %+v", deciding)
+	}
+	if next := (prKind{}).On(looking, deciding, StepEvent{Kind: StepTick, Now: now.Add(30 * time.Second)}); next.Phase != nil {
+		t.Errorf("a tick within its time: %+v", next.Phase)
+	}
+	looking.Now = now.Add(2 * time.Minute)
+	if next := (prKind{}).On(looking, deciding, StepEvent{Kind: StepTick, Now: looking.Now}); next.Phase == nil || next.Phase.Name != PRStepRed {
+		t.Errorf("a tick past its time: %+v", next.Phase)
+	}
+
 	// The most pressing of several pull requests' standings is its.
 	two := at(func(m *Mission) {
 		m.Capsules[0].SeenPR, m.Capsules[1].SeenPR = &SeenPR{Number: 5, Checks: "pending"}, &SeenPR{Number: 9, Checks: "failure"}

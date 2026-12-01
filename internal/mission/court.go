@@ -872,6 +872,13 @@ func (s Snapshot) Headlines() []Headline {
 			continue
 		}
 		h := prHeadline(pr)
+		if s.orchestrating() && prWork(h.Kind) {
+			// What's to be put right on a pull request (red checks,
+			// changes asked for, a conflict) goes to the orchestrator
+			// first (WatchPRs): while its run is under way it's looking
+			// at it, and it's yours only if that leaves it so.
+			continue
+		}
 		h.Path = s.capsulePath(pr.Capsule, "pr")
 		add(h)
 	}
@@ -1211,6 +1218,12 @@ func sentenceOf(s string) string {
 		return s
 	}
 	return s + "."
+}
+
+// prWork is whether a pull request's headline is of work to put right on
+// it, which the orchestrator is run for: not a wait, nor a merge.
+func prWork(k Kind) bool {
+	return k == KindChecksFailing || k == KindChangesRequested || k == KindConflict
 }
 
 // prHeadline is where an open PR stands.

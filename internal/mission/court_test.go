@@ -353,6 +353,18 @@ func TestResolve_EveryMissionIsInOneCourt(t *testing.T) {
 		{name: "PR's checks failing", state: Review, edit: func(s *Snapshot) {
 			s.PRs = []PRFacts{{Capsule: "api/fix", Ref: "api#88", Review: "REVIEW_REQUIRED", Checks: "failure"}}
 		}, court: CourtYou, kind: KindChecksFailing, group: GroupNeedsYou, verb: VerbOpen},
+		{name: "PR's checks failing, the orchestrator looking at it", state: Review, edit: func(s *Snapshot) {
+			s.PRs = []PRFacts{{Capsule: "api/fix", Ref: "api#88", Review: "REVIEW_REQUIRED", Checks: "failure"}}
+			s.M.Orchestrating = &OrchestratorRun{For: "a change to a PR", Since: now.Add(-time.Second), Until: now.Add(time.Minute)}
+		}, court: CourtAgent, kind: KindDeciding, group: GroupInProgress, text: "looking at a change to a PR"},
+		{name: "PR's checks failing, the orchestrator's run over", state: Review, edit: func(s *Snapshot) {
+			s.PRs = []PRFacts{{Capsule: "api/fix", Ref: "api#88", Review: "REVIEW_REQUIRED", Checks: "failure"}}
+			s.M.Orchestrating = &OrchestratorRun{For: "a change to a PR", Since: now.Add(-time.Hour), Until: now.Add(-time.Minute)}
+		}, court: CourtYou, kind: KindChecksFailing, group: GroupNeedsYou, verb: VerbOpen},
+		{name: "PR ready to merge, the orchestrator looking at something else", state: Review, edit: func(s *Snapshot) {
+			s.PRs = []PRFacts{{Capsule: "api/fix", Ref: "api#88", URL: "u", Review: "APPROVED", Checks: "success"}}
+			s.M.Orchestrating = &OrchestratorRun{For: "c1 (done)", Since: now.Add(-time.Second), Until: now.Add(time.Minute)}
+		}, court: CourtYou, kind: KindMerge, group: GroupNeedsYou, verb: VerbMerge},
 		{name: "PR's review asks for changes", state: Review, edit: func(s *Snapshot) {
 			s.PRs = []PRFacts{{Capsule: "api/fix", Ref: "api#88", Review: "CHANGES_REQUESTED"}}
 		}, court: CourtYou, kind: KindChangesRequested, group: GroupNeedsYou, verb: VerbOpen},

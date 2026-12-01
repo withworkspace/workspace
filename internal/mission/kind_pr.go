@@ -14,6 +14,8 @@ import "time"
 //	asking       it's open, and GitHub hasn't said how it stands
 //	open         it waits on its checks, or a review
 //	red          its checks fail, changes are asked for, or it conflicts
+//	deciding     it's red, and the orchestrator's run is under way: it's
+//	             looking at what to do about it
 //	ready        it's ready to merge: yours
 //	yours        ws asked you something of it (it couldn't be opened, a
 //	             review's wanted first, a draft is green)
@@ -26,14 +28,15 @@ type prKind struct{}
 
 // The phases of an Open Pull Request step.
 const (
-	PRStepOpening = "opening"
-	PRStepWriting = "writing"
-	PRStepCrew    = "crew"
-	PRStepAsking  = "asking"
-	PRStepOpen    = "open"
-	PRStepRed     = "red"
-	PRStepReady   = "ready"
-	PRStepYours   = "yours"
+	PRStepOpening  = "opening"
+	PRStepWriting  = "writing"
+	PRStepCrew     = "crew"
+	PRStepAsking   = "asking"
+	PRStepOpen     = "open"
+	PRStepRed      = "red"
+	PRStepDeciding = "deciding"
+	PRStepReady    = "ready"
+	PRStepYours    = "yours"
 )
 
 // How long ws's own parts of an Open Pull Request step may take: opening
@@ -54,7 +57,7 @@ func PRStandOf(p SeenPR) string {
 		return PRStepAsking
 	case p.Checks == "failure", p.Review == "CHANGES_REQUESTED", p.Conflict:
 		return PRStepRed
-	case p.Checks == "pending", p.Review == "REVIEW_REQUIRED", p.Blocked:
+	case p.Checks == "pending", p.Review == "REVIEW_REQUIRED", p.Blocked, p.Unknown:
 		return PRStepOpen
 	}
 	return PRStepReady
@@ -130,6 +133,11 @@ func prRests(c StepCtx) StepPhase {
 			take(PRStandOf(*seen), "", c.Now)
 		}
 	}
+	if r := m.Orchestrating; best == PRStepRed && r != nil && c.Now.Before(r.Until) {
+		// What's to be put right on it is the orchestrator's first, and
+		// its run is under way: yours only if that leaves it so.
+		return StepPhase{Name: PRStepDeciding, Yield: agentYield(RoleOrchestrator, r.Until)}
+	}
 	return prPhase(best, who, since)
 }
 
@@ -188,6 +196,10 @@ func (prKind) On(c StepCtx, p StepPhase, e StepEvent) Next {
 			// GitHub's said nothing of it in a while: it waits there.
 			open := prPhase(PRStepOpen, "", e.Now)
 			return Next{Phase: &open}
+		case PRStepDeciding:
+			// The orchestrator's run is past the time it had: it no
+			// longer counts, as its mark says.
+			return to(p, prRests(c))
 		}
 	}
 	return Next{}
