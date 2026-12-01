@@ -216,6 +216,7 @@ func Open(root string, o Options) *Workspace {
 	if o.Outbox != nil {
 		w.PutAwayBehind(o.Outbox)
 		w.MergeBehind(o.Outbox)
+		w.RepliesBehind(o.Outbox)
 	}
 	// Held for the process's life (the daemon's), its way of finding names
 	// stands: a workspace loaded for a moment after it, with its index cold,
