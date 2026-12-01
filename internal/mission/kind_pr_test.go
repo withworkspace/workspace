@@ -2,6 +2,7 @@ package mission
 
 import (
 	"slices"
+	"strings"
 	"testing"
 	"time"
 )
@@ -185,5 +186,42 @@ func TestPRKind_AskingGivesWayOnce(t *testing.T) {
 	m.Capsules[0].SeenPR.Checks = "failure"
 	if next := (prKind{}).On(c, open, StepEvent{Kind: StepMoved}); next.Phase == nil || next.Phase.Name != PRStepRed {
 		t.Errorf("moved, its checks failing: went to %+v", next.Phase)
+	}
+}
+
+// At an Open Pull Request step, what's kept follows the pull request as
+// ws last saw it, and what's shown is GitHub's word now: where they
+// differ only by that, the step is behind, not wrong; where they'd differ
+// as last seen too, they disagree.
+func TestMachineOf_BehindGitHub(t *testing.T) {
+	now := time.Date(2026, 11, 30, 12, 0, 0, 0, time.UTC)
+	at := func(seen SeenPR, kept StepPhase, live PRFacts) Machine {
+		m, st := yoursAt(t, "Open Pull Request\n   - in: `api`")
+		m.Capsules = []Capsule{{Repo: "api", Name: "fix", SeenPR: &seen}}
+		started := now.Add(-time.Hour)
+		recordFor(m, m.Plan.Stages(), m.Plan.Stages()[0]).Accepted = &started
+		r := recordFor(m, m.Plan.Stages(), st.Stage)
+		kept.Epoch, kept.Since = 1, now.Add(-time.Minute)
+		r.Started, r.In, r.Phase = &started, []string{"api/fix"}, &kept
+		live.Capsule, live.Ref = "api/fix", "api#5"
+		return MachineOf(Snapshot{M: m, State: Active, Now: now, PRs: []PRFacts{live}})
+	}
+	running := SeenPR{Number: 5, Asked: true, Checks: "pending"}
+	// Its checks were running when ws last looked, and have passed since.
+	mc := at(running, prPhase(PRStepOpen, "", now), PRFacts{Checks: "success"})
+	if got := problemKinds(mc); !slices.Equal(got, []string{ProblemBehind}) || mc.Problems[0].Wrong() ||
+		!strings.Contains(mc.Problems[0].Text, "kept as open (outside), as its pull request was last seen; GitHub now says merge (do)") {
+		t.Errorf("checks passed since ws looked: %+v", mc.Problems)
+	}
+	// Kept as ready though its checks were seen running: that's wrong
+	// whatever GitHub says now.
+	mc = at(running, prPhase(PRStepReady, "", now), PRFacts{Checks: "pending"})
+	if got := problemKinds(mc); !slices.Equal(got, []string{ProblemDrift}) || !mc.Problems[0].Wrong() {
+		t.Errorf("kept as ready, seen running: %+v", mc.Problems)
+	}
+	// As seen, and as GitHub says now: nothing to say.
+	mc = at(running, prPhase(PRStepOpen, "", now), PRFacts{Checks: "pending"})
+	if len(mc.Problems) != 0 {
+		t.Errorf("as seen: %+v", mc.Problems)
 	}
 }

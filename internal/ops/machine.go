@@ -47,7 +47,7 @@ func (w *Workspace) noteMachine(s mission.Snapshot) {
 	var say []mission.Problem
 	for _, p := range mc.Problems {
 		k := p.Key()
-		if p.Kind == mission.ProblemDrift && !before[k] {
+		if (p.Kind == mission.ProblemDrift || p.Kind == mission.ProblemBehind) && !before[k] {
 			// Said once it's stood: until then it's only been seen.
 			since, ok := first[k]
 			if !ok {

@@ -67,6 +67,11 @@ const (
 	// and what its headlines come to at that step in another: the kept
 	// machine and the worked-out one disagree.
 	ProblemDrift = "drift"
+	// ProblemBehind: what its step keeps is as its pull request was last
+	// seen, and GitHub has said something since that ws hasn't taken in
+	// yet. Nothing's wrong unless it stands: ws looks again as a page's
+	// fetch brings news, and every few minutes.
+	ProblemBehind = "behind"
 )
 
 // StaleMark is how long a mark of ws's that has no time it must be over
@@ -81,6 +86,10 @@ type Problem struct {
 	Text  string    `json:"text"`
 	Since time.Time `json:"since,omitzero"`
 }
+
+// Wrong is whether the problem is something wrong now, rather than
+// something that's only wrong if it stands.
+func (p Problem) Wrong() bool { return p.Kind != ProblemBehind }
 
 // Key identifies a problem across reads, so it's said once.
 func (p Problem) Key() string { return p.Kind + "|" + p.Path + "|" + fmt.Sprint(p.Since.Unix()) }
@@ -153,11 +162,39 @@ func MachineOf(s Snapshot) Machine {
 			// Both at rest, in different courts. (A headline that's ws's
 			// or an agent's turn is of something under way, which its
 			// record catches up with: a merge ws is about to take in.)
-			m.Problems = append(m.Problems, Problem{Kind: ProblemDrift, Path: stepPath(m.Step, p.Name), Since: p.Since,
-				Text: fmt.Sprintf("step %d is kept as %s (%s), and reads as %s (%s)", m.Step, p.Name, p.Yield.Kind, m.Route.Name, m.Route.Yield.Kind)})
+			kind, text := ProblemDrift, fmt.Sprintf("step %d is kept as %s (%s), and reads as %s (%s)", m.Step, p.Name, p.Yield.Kind, m.Route.Name, m.Route.Yield.Kind)
+			if st, ok := s.currentStep(); ok && st.Step.Type == StepOpenPR && s.asLastSeen(p.Yield.Court()) {
+				kind = ProblemBehind
+				text = fmt.Sprintf("step %d is kept as %s (%s), as its pull request was last seen; GitHub now says %s (%s), which ws takes in when it next looks", m.Step, p.Name, p.Yield.Kind, m.Route.Name, m.Route.Yield.Kind)
+			}
+			m.Problems = append(m.Problems, Problem{Kind: kind, Path: stepPath(m.Step, p.Name), Since: p.Since, Text: text})
 		}
 	}
 	return m
+}
+
+// asLastSeen reports whether the mission's route would be in court with
+// its pull requests as the record last saw them, in place of what GitHub
+// says of them now: what's kept and what's shown then differ only by
+// what ws hasn't taken in yet.
+func (s Snapshot) asLastSeen(court Court) bool {
+	seen := s
+	seen.PRs = nil
+	for _, c := range s.M.Capsules {
+		p := c.SeenPR
+		if p == nil || p.Number == 0 || p.Closed {
+			continue
+		}
+		seen.PRs = append(seen.PRs, PRFacts{Capsule: c.Repo + "/" + c.Name, Ref: fmt.Sprintf("%s#%d", c.Repo, p.Number), Merged: p.Merged,
+			Review: p.Review, Checks: p.Checks, Conflict: p.Conflict, Blocked: p.Blocked, MergeUnknown: p.Unknown,
+			Unasked: !p.Asked && p.Review == "" && p.Checks == "" && !p.Conflict && !p.Blocked})
+	}
+	for _, h := range seen.Headlines() {
+		if OnRoute(h.Path) {
+			return h.Yield.Court() == court
+		}
+	}
+	return false
 }
 
 // restPath is the path of the route where it rests: the step it's at,

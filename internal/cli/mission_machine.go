@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"slices"
 	"strings"
 
 	"github.com/spf13/cobra"
@@ -64,7 +65,7 @@ Nothing is changed: it's a read of what the mission's records already say.`,
 				brief, _ := store.ReadBrief(v.M.Slug)
 				events, _ := store.ReadLog(v.M.Slug, missionShowLogLimit)
 				mc := mission.MachineOf(missionSnapshot(ctx, v, brief, events))
-				if problems && len(mc.Problems) == 0 {
+				if problems && !slices.ContainsFunc(mc.Problems, mission.Problem.Wrong) {
 					continue
 				}
 				out = append(out, missionMachine{Slug: v.M.Slug, Title: v.M.Title, State: v.State, Machine: mc})
@@ -102,8 +103,12 @@ func formatMachines(ms []missionMachine, problems bool) string {
 			fmt.Fprintf(&b, "  beside  %s\n", phaseLine(p))
 		}
 		for _, p := range m.Problems {
-			wrong++
-			fmt.Fprintf(&b, "  ! %-7s %s: %s\n", p.Kind, p.Path, p.Text)
+			mark := "·"
+			if p.Wrong() {
+				wrong++
+				mark = "!"
+			}
+			fmt.Fprintf(&b, "  %s %-7s %s: %s\n", mark, p.Kind, p.Path, p.Text)
 		}
 	}
 	switch {
