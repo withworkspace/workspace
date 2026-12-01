@@ -42,7 +42,7 @@ func TestConfigView(t *testing.T) {
 		"has process PROCESS.md; no guide, skills, PR guide",
 		"### Repos (3)",
 		"- api (group core): repos/api/.ground",
-		"  ws.repo.toml says: capsule, run; services server; tasks test.",
+		"  ws.repo.toml says: capsule, run; services server; tasks test (not cached: no inputs).",
 		"  Signs: go.mod.",
 		"- notes: not cloned here",
 		"- web: repos/web/.ground",
@@ -57,6 +57,51 @@ func TestConfigView(t *testing.T) {
 	}
 	if strings.Contains(out, "Signs: package.json (scripts: dev, test), pnpm-lock.yaml, .env.example, docs/, ") {
 		t.Errorf("a sign that isn't there:\n%s", out)
+	}
+}
+
+// A repo's task list marks the tasks that aren't cached when they're run:
+// one with no inputs, one that needs a run up, and one run after either.
+func TestConfigViewMarksUncachedTasks(t *testing.T) {
+	root := t.TempDir()
+	ground := filepath.Join(root, "repos", "web", ".ground")
+	if err := os.MkdirAll(ground, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	toml := `[run.service.server]
+command = "pnpm dev --port {port}"
+
+[run.task.build]
+command = "pnpm build"
+inputs = ["src"]
+outputs = ["dist"]
+
+[run.task.test]
+command = "pnpm test"
+inputs = ["src"]
+after = ["build"]
+
+[run.task.lint]
+command = "pnpm lint"
+
+[run.task.e2e]
+command = "pnpm e2e"
+inputs = ["e2e"]
+needs.server = {}
+
+[run.task.cover]
+command = "pnpm cover"
+inputs = ["src"]
+after = ["build", "lint"]
+`
+	if err := os.WriteFile(filepath.Join(ground, "ws.repo.toml"), []byte(toml), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	ws := &workspace.Workspace{Root: root, RepoNames: []string{"web"}}
+	out := configView(ws).render(false, false)
+	want := "  ws.repo.toml says: run; services server; tasks build, cover (not cached: after lint, which isn't), e2e (not cached: needs server up), lint (not cached: no inputs), test."
+	if !strings.Contains(out, want) {
+		t.Errorf("ws show config is missing %q:\n%s", want, out)
 	}
 }
 
