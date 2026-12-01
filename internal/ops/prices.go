@@ -12,9 +12,14 @@ import (
 // priceSettings are Settings' prices ([prices.<name>]): a row for each
 // model agents have spent on (as it's priced, whatever a harness calls
 // it), one for everything on each harness they've spent through, and one
-// for each name a price is already set for.
+// for each name a price is already set for. Where ws.toml or
+// ws.local.toml can't be read (missing, or TOML that doesn't parse), it's
+// the rows for what's been spent on alone.
 func priceSettings(root string) []settingDef {
-	team, local, _ := config.Layers(root)
+	var set []map[string]config.Price
+	if team, local, err := config.Layers(root); err == nil {
+		set = []map[string]config.Price{team.Prices, local.Prices}
+	}
 	seen, _ := spend.Models(root)
 	names := map[string]string{} // name: what its row's called
 	for _, m := range seen {
@@ -23,7 +28,7 @@ func priceSettings(root string) []settingDef {
 		}
 		names[m.Harness+"/*"] = "Everything on " + m.Harness
 	}
-	for _, layer := range []map[string]config.Price{team.Prices, local.Prices} {
+	for _, layer := range set {
 		for name := range layer {
 			if _, ok := names[name]; !ok {
 				names[name] = name
