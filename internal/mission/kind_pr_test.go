@@ -124,6 +124,42 @@ func TestPRKind(t *testing.T) {
 		t.Errorf("a tick past its time: %+v", next.Phase)
 	}
 
+	// Asked to merge it, it's ws's: merging, till its merge passes the
+	// step or it comes back with why not. What moves around it meanwhile
+	// isn't what it waits on, nor is a daemon starting: what's to be sent
+	// is kept. Nothing heard in the time it has, it's where it stood.
+	ready := at(seen(SeenPR{Number: 5, Asked: true, Checks: "success", Review: "APPROVED"}))
+	asked := (prKind{}).On(ready, prRests(ready), StepEvent{Kind: StepMergeAsked, By: "you", Text: "api#5", Said: "abc123"})
+	if p := asked.Phase; p == nil || p.Name != PRStepMerging || p.Yield.Kind != YieldBusy || p.Text != "api#5" || p.By != "you" ||
+		!p.Yield.Until.Equal(now.Add(prMergeWithin)) || asked.Said != "Merging api#5." || len(asked.Effects) != 2 ||
+		asked.Effects[1].Kind != EffectMerge || asked.Effects[1].Text != "api#5" || asked.Effects[1].Why != "abc123" {
+		t.Fatalf("asked to merge: %+v, doing %+v, saying %q", asked.Phase, asked.Effects, asked.Said)
+	}
+	merging := *asked.Phase
+	for _, e := range []StepEvent{{Kind: StepMoved}, {Kind: StepRestarted}, {Kind: StepMergeAsked, By: "you", Text: "api#5"}, {Kind: StepTick, Now: now.Add(time.Minute)}} {
+		if next := (prKind{}).On(ready, merging, e); !next.Unhandled() {
+			t.Errorf("%s while merging: %+v", e.Kind, next)
+		}
+	}
+	if next := (prKind{}).On(ready, merging, StepEvent{Kind: StepPRMerged, Text: "api/fix"}); next.Exit == nil || next.Exit.By != "ws" {
+		t.Errorf("merged while merging: %+v", next)
+	}
+	for _, e := range []StepEvent{{Kind: StepMergeFailed, Text: "the branch has moved."}, {Kind: StepTick, Now: now.Add(prMergeWithin + time.Second)}} {
+		next := (prKind{}).On(ready, merging, e)
+		if next.Phase == nil || next.Phase.Name != PRStepReady || len(next.Effects) != 1 || next.Effects[0].Kind != EffectLog {
+			t.Errorf("%s while merging: %+v, doing %+v", e.Kind, next.Phase, next.Effects)
+		}
+	}
+	if next := (prKind{}).On(ready, merging, StepEvent{Kind: StepMergeFailed, Text: "the branch has moved."}); next.Effects[0].Text != "api#5 wasn't merged: the branch has moved" {
+		t.Errorf("not merged, the log says %q", next.Effects[0].Text)
+	}
+	if next := (prKind{}).On(ready, merging, StepEvent{Kind: StepSettled}); next.Phase == nil || next.Phase.Name != PRStepReady || len(next.Effects) != 0 {
+		t.Errorf("sent, and not merged yet: %+v", next)
+	}
+	if next := (prKind{}).On(ready, prRests(ready), StepEvent{Kind: StepMergeFailed, Text: "no"}); !next.Unhandled() {
+		t.Errorf("not merged, when it wasn't merging: %+v", next)
+	}
+
 	// The most pressing of several pull requests' standings is its.
 	two := at(func(m *Mission) {
 		m.Capsules[0].SeenPR, m.Capsules[1].SeenPR = &SeenPR{Number: 5, Checks: "pending"}, &SeenPR{Number: 9, Checks: "failure"}
@@ -213,6 +249,19 @@ func TestMachineOf_BehindGitHub(t *testing.T) {
 		!strings.Contains(mc.Problems[0].Text, "kept as open (outside), as its pull request was last seen; GitHub now says merge (do)") {
 		t.Errorf("checks passed since ws looked: %+v", mc.Problems)
 	}
+	// Asked to merge, it reads as ws's while GitHub still says ready,
+	// and once the merge is past its time, as GitHub says.
+	ready := SeenPR{Number: 5, Asked: true, Checks: "success"}
+	mc = at(ready, prPhase(PRStepMerging, "api#5", now), PRFacts{Checks: "success"})
+	if mc.Route.Text != "Merging api#5" || mc.Route.Yield.Kind != YieldBusy || len(mc.Problems) != 0 {
+		t.Errorf("merging: route %+v, problems %+v", mc.Route, mc.Problems)
+	}
+	late := prPhase(PRStepMerging, "api#5", now.Add(-time.Hour))
+	mc = at(ready, late, PRFacts{Checks: "success"})
+	if mc.Route.Name != string(KindMerge) || !slices.Equal(problemKinds(mc), []string{ProblemOverdue}) {
+		t.Errorf("merging, past its time: route %+v, problems %+v", mc.Route, mc.Problems)
+	}
+
 	// Kept as ready though its checks were seen running: that's wrong
 	// whatever GitHub says now.
 	mc = at(running, prPhase(PRStepReady, "", now), PRFacts{Checks: "pending"})

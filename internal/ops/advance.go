@@ -584,6 +584,20 @@ func (w *Workspace) effect(slug string, st mission.StageState, f mission.Effect,
 		return &mission.StepEvent{Kind: mission.StepPROpened}, nil
 	case mission.EffectUnask:
 		logFailed(w.Missions.Ask(slug, "", "ws"))
+	case mission.EffectMerge:
+		// Kept to send to GitHub behind (merge.go): what comes of it
+		// comes back to the step.
+		repo, number, err := w.ParsePRRef(f.Text)
+		q := w.opts.Outbox
+		switch {
+		case err != nil:
+			return &mission.StepEvent{Kind: mission.StepMergeFailed, Text: err.Error()}, nil
+		case q == nil:
+			return &mission.StepEvent{Kind: mission.StepMergeFailed, Text: "nothing here sends it to GitHub"}, nil
+		}
+		if _, err := q.Add(mergeLane(repo, number), mergeKind, "merging "+f.Text, mergeOp{Mission: slug, Step: st.N, Repo: repo, Number: number, Head: f.Why}); err != nil {
+			return &mission.StepEvent{Kind: mission.StepMergeFailed, Text: "it couldn't be kept to send: " + err.Error()}, nil
+		}
 	case mission.EffectAskPlanner:
 		m, err := w.Missions.Load(slug)
 		if err != nil {

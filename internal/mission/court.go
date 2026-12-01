@@ -871,7 +871,20 @@ func (s Snapshot) Headlines() []Headline {
 		if pr.Merged || busyIn[pr.Capsule] || crewStep || s.State == Parked {
 			continue
 		}
+		if s.seenMerged(pr) {
+			// ws has seen it merge, and what's given here is from before
+			// (a page's read, of what GitHub said last): it isn't open.
+			continue
+		}
 		h := prHeadline(pr)
+		if st, ok := s.currentStep(); ok && st.MergingPR(s.now()) == pr.Ref {
+			// You asked for it to be merged, and ws is having GitHub do
+			// it: it's ws's until it's merged, or comes back with why not.
+			p := st.Phase()
+			add(Headline{Yield: p.Yield, Path: s.capsulePath(pr.Capsule, "pr"), Kind: KindMovingOn, Label: "… merging", By: "ws", Since: p.Since,
+				Text: "Merging " + pr.Ref, Action: Action{Label: "nothing to do"}})
+			continue
+		}
 		if s.orchestrating() && prWork(h.Kind) {
 			// What's to be put right on a pull request (red checks,
 			// changes asked for, a conflict) goes to the orchestrator
@@ -1218,6 +1231,14 @@ func sentenceOf(s string) string {
 		return s
 	}
 	return s + "."
+}
+
+// seenMerged reports whether the mission's record has seen the pull
+// request merge.
+func (s Snapshot) seenMerged(pr PRFacts) bool {
+	return slices.ContainsFunc(s.M.Capsules, func(c Capsule) bool {
+		return c.Repo+"/"+c.Name == pr.Capsule && c.SeenPR != nil && c.SeenPR.Merged && fmt.Sprintf("%s#%d", c.Repo, c.SeenPR.Number) == pr.Ref
+	})
 }
 
 // prWork is whether a pull request's headline is of work to put right on

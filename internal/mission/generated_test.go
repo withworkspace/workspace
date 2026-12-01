@@ -261,6 +261,7 @@ func exercised(t *testing.T, name string, s Snapshot) {
 		{Kind: StepStarted, Text: StartFailed}, {Kind: StepStarted, Text: StartLaunched, Who: "c1"},
 		{Kind: StepAnswered, By: "you", Text: "Go on", Task: task}, {Kind: StepAnswered, By: "you", Text: "Done", Task: task}, {Kind: StepAnswered, By: "you", Text: "No", Task: nil},
 		{Kind: StepLooked}, {Kind: StepMarkedDone, By: "you", Text: "Done"}, {Kind: StepLanded, Text: "api/fix"}, {Kind: StepPRMerged, Text: "api/fix"}, {Kind: StepPROpened},
+		{Kind: StepMergeAsked, By: "you", Text: "api#7", Said: "abc"}, {Kind: StepMergeFailed, Text: "no"},
 		{Kind: StepPlannerAsked, Text: "t1"}, {Kind: StepPlannerFailed, Text: "no"}, {Kind: StepTurnBegan}, {Kind: StepPlanProposed}, {Kind: StepPlanWritten, Text: "written"},
 		{Kind: StepUpTried}, {Kind: StepToldCrew}, {Kind: StepSentBack}, {Kind: StepPassFailed, Text: "no"},
 	} {

@@ -2,6 +2,8 @@ package ops
 
 import (
 	"context"
+	"encoding/json"
+	"errors"
 	"fmt"
 	"slices"
 	"strings"
@@ -12,6 +14,7 @@ import (
 	"github.com/withworkspace/workspace/internal/github"
 	"github.com/withworkspace/workspace/internal/mission"
 	"github.com/withworkspace/workspace/internal/notification"
+	"github.com/withworkspace/workspace/internal/outbox"
 	"github.com/withworkspace/workspace/internal/pulls"
 )
 
@@ -28,6 +31,10 @@ const (
 type MergeAsk struct {
 	When string
 	Head string
+	// wait: a merge GitHub does in the background is followed here till
+	// it's done, whoever's asking: it's being sent behind already (the
+	// outbox's).
+	wait bool
 }
 
 // Merged is what came of asking a pull request to merge.
@@ -83,6 +90,10 @@ func (m Merged) String() string {
 		s = fmt.Sprintf("Merged %s, %s.", m.what(), how)
 	case github.MergePending:
 		s = fmt.Sprintf("Merging %s, %s.", m.what(), how)
+		if how == "" {
+			// Asked of the outbox, which finds how it merges as it sends it.
+			s = fmt.Sprintf("Merging %s.", m.what())
+		}
 	case github.MergeEnqueued:
 		s = fmt.Sprintf("%s added to the merge queue.", capitalFirst(m.what()))
 	case "on":
@@ -233,9 +244,13 @@ func (w *Workspace) MergePR(repo string, number int, ask MergeAsk, by Actor) (Me
 	switch {
 	case m.Status == github.MergeMerged:
 		w.afterMerge(gh, &out)
-	case m.Status == github.MergePending && w.opts.Life != nil:
-		// The daemon's: followed behind, for as long as it lives.
-		go w.followMerge(w.opts.Life, gh, out)
+	case m.Status == github.MergePending && w.opts.Life != nil && !ask.wait:
+		// The daemon's: followed behind, for as long as a merge may take.
+		go func() {
+			ctx, cancel := context.WithTimeout(w.opts.Life, followMergeFor)
+			defer cancel()
+			w.followMerge(ctx, gh, out)
+		}()
 	case m.Status == github.MergePending:
 		// A command's: it waits, as it would have for a merge done at once.
 		ctx, cancel := context.WithTimeout(context.Background(), followMergeFor)
@@ -261,13 +276,18 @@ func (w *Workspace) MergeMissionPR(slug, target, when string, by Actor) (Merged,
 	}
 	head := ""
 	found := false
+	var kept *github.PR
+	capsule := ""
 	for _, c := range w.missionPRView(m).Capsules {
 		if c.Repo == repo && c.PR != nil && c.PR.Number == number {
-			head, found = c.PR.HeadRefOid, true
+			head, found, kept, capsule = c.PR.HeadRefOid, true, c.PR, c.Repo+"/"+c.Name
 		}
 	}
 	if !found {
 		return Merged{}, refused("not-attached", "%s is not one of the mission's pull requests", target)
+	}
+	if out, behind, err := w.mergeAtStep(m, capsule, kept, when, by); behind || err != nil {
+		return out, err
 	}
 	out, err := w.MergePR(repo, number, MergeAsk{When: when, Head: head}, by)
 	if err != nil {
@@ -353,7 +373,7 @@ func (w *Workspace) mergedBranches(pr *github.PR, st *pulls.Stack, out *Merged) 
 // followMergeFor is how long a merge GitHub does in the background is
 // followed; followMergeEvery, how often it's asked how it's going (tests
 // ask more often).
-const followMergeFor = 3 * time.Minute
+var followMergeFor = 3 * time.Minute
 
 var followMergeEvery = 2 * time.Second
 
@@ -361,20 +381,42 @@ var followMergeEvery = 2 * time.Second
 // going till it's done (or ctx is), then does what follows a merge, or
 // says, in the feed, that it didn't go through. It returns the merge as
 // it last stood.
+//
+// What GitHub keeps of the merge itself isn't always there to ask (it
+// has answered Not Found for merges that went through), so where that
+// doesn't say, the pull request does: merged, or closed without it. It's
+// asked for as long as ctx lasts, and no longer: one that's said nothing
+// by then is left to what's next seen of the pull request.
 func (w *Workspace) followMerge(ctx context.Context, gh github.Client, m Merged) Merged {
 	remote := w.WS().RemoteOf(m.Repo)
 	tick := time.NewTicker(followMergeEvery)
 	defer tick.Stop()
+	said := false
 	for {
 		select {
 		case <-ctx.Done():
+			execlog.Note(w.Root(), "merge", "%s wasn't heard to have merged in the time it had: it's as it's next seen", m.Ref())
+			w.mergeAsked(m.Repo)
 			return m
 		case <-tick.C:
 		}
 		got, err := gh.MergeStatus(remote.Owner, remote.Name, m.Number, m.id)
-		if err != nil {
-			execlog.Note(w.Root(), "merge", "asking how merging %s goes: %v", m.Ref(), err)
-			continue
+		if err != nil || got.Status == github.MergePending {
+			if err != nil && !said {
+				said = true
+				execlog.Note(w.Root(), "merge", "asking how merging %s goes: %v: asking the pull request itself", m.Ref(), err)
+			}
+			pr, perr := gh.PRFromNumber(remote.Owner, remote.Name, m.Number)
+			switch {
+			case perr != nil || pr == nil:
+				continue
+			case pr.State == "MERGED" || pr.MergedAt != "":
+				got = github.Merging{ID: m.id, Status: github.MergeMerged}
+			case pr.State != "OPEN":
+				got = github.Merging{ID: m.id, Status: github.MergeFailed, Why: "it was closed without merging"}
+			default:
+				continue
+			}
 		}
 		switch got.Status {
 		case github.MergePending:
@@ -471,4 +513,164 @@ func aboutIt(s, ref string) string {
 		return "its checks are failing" + rest
 	}
 	return s
+}
+
+// Merging the pull request of the Open Pull Request step a mission is at
+// is the step's: asked now, it's ws's from then (the step's merging),
+// and GitHub is asked behind, from the outbox, so the page that asked
+// isn't kept waiting on it and what's asked isn't lost with a daemon
+// that stops. What comes of it comes back to the step: its merge, as
+// any merge seen of it does (WatchPRs), or that it wasn't merged, with
+// why, which you're told.
+//
+// Without an outbox (a command's), and for a stack, which merges whole,
+// it's merged there and then (MergePR).
+
+// mergeKind is the outbox's kind for it.
+const mergeKind = "merge"
+
+// mergeOp is a merge asked at a step, as the outbox keeps it.
+type mergeOp struct {
+	Mission string `json:"mission"`
+	Step    int    `json:"step"`
+	Repo    string `json:"repo"`
+	Number  int    `json:"number"`
+	Head    string `json:"head,omitempty"`
+}
+
+func mergeOf(it outbox.Item) (mergeOp, bool) {
+	var op mergeOp
+	return op, json.Unmarshal(it.Op, &op) == nil && op.Repo != "" && op.Number > 0
+}
+
+// mergeLane is what merges of a pull request take turns on: it.
+func mergeLane(repo string, number int) string { return fmt.Sprintf("merge %s#%d", repo, number) }
+
+// MergeBehind has the merges asked at a step sent from q.
+func (w *Workspace) MergeBehind(q *outbox.Queue) {
+	q.Handle(mergeKind, outbox.Kind{Send: w.sendMerge, Made: w.mergeMade, Settled: w.mergeSettled})
+}
+
+// mergeAtStep asks the step a mission's at to have its pull request
+// merged, where that's what's asked: now, by you, of the pull request of
+// its Open Pull Request step (in capsule), not in a stack, with an
+// outbox to send it from. behind is false where it isn't, and the merge
+// is to be made as any other. What can be seen to stop it from what ws
+// keeps of the pull request (kept) is refused here, as it is there.
+func (w *Workspace) mergeAtStep(m *mission.Mission, capsule string, kept *github.PR, when string, by Actor) (out Merged, behind bool, err error) {
+	if when != MergeNow && when != "" || !by.IsYou() || w.opts.Outbox == nil || kept == nil {
+		return out, false, nil
+	}
+	st, ok := w.prStep(m, capsule)
+	if !ok {
+		return out, false, nil
+	}
+	repo, _, _ := strings.Cut(capsule, "/")
+	if _, stack := w.shownPR(repo, kept.Number); stack != nil {
+		return out, false, nil
+	}
+	out = Merged{Repo: repo, Number: kept.Number, When: MergeNow}
+	ref := out.Ref()
+	if st.MergingPR(w.now()) != "" {
+		return out, true, refused("merging", "%s is being merged already", ref)
+	}
+	if kept.IsDraft {
+		return out, true, refused("draft", "%s is a draft: mark it ready for review first", ref)
+	}
+	if held, wait := mission.MergeHeld(mission.PRFacts{Ref: ref, Review: kept.ReviewDecision, Checks: kept.StatusRollup,
+		Conflict: kept.Mergeable == "CONFLICTING", MergeUnknown: kept.Mergeable == "UNKNOWN", Blocked: kept.MergeState == "BLOCKED"}); held != "" {
+		if wait {
+			return out, true, refused("not-ready", "%s cannot merge yet: %s. Use Merge when ready to merge once it can", ref, aboutIt(strings.TrimSuffix(held, " · nothing for you to do"), ref))
+		}
+		return out, true, refused("not-ready", "%s cannot merge: %s", ref, aboutIt(held, ref))
+	}
+	adv, err := w.advance(m.Slug, st.N, mission.StepEvent{Kind: mission.StepMergeAsked, Text: ref, Said: kept.HeadRefOid}, by)
+	switch {
+	case errors.Is(err, errStepMoved):
+		return out, false, nil // the mission's moved on: merged as any other
+	case err != nil:
+		return out, true, err
+	case adv.Said == "":
+		return out, false, nil // its kind had nothing to say of it
+	}
+	out.Status = github.MergePending
+	return out, true, nil
+}
+
+// sendMerge has GitHub merge it, and follows the merge till it's done.
+func (w *Workspace) sendMerge(it outbox.Item) error {
+	op, ok := mergeOf(it)
+	if !ok {
+		return errors.New("could not read what was to be merged")
+	}
+	out, err := w.MergePR(op.Repo, op.Number, MergeAsk{When: MergeNow, Head: op.Head, wait: true}, AsYou)
+	var r *Refused
+	switch {
+	case errors.As(err, &r) && r.Code == "merged":
+		return nil // merged already: what was asked for is so
+	case err != nil:
+		return err
+	case out.Status == github.MergeMerged, out.Status == github.MergeEnqueued:
+		return nil
+	case out.Status == github.MergeFailed:
+		return fmt.Errorf("GitHub did not merge %s", out.Ref())
+	}
+	return fmt.Errorf("GitHub hadn't said %s merged after %s", out.Ref(), followMergeFor)
+}
+
+// mergeMade says whether a merge a daemon stopped in the middle of
+// asking for was made: the pull request says.
+func (w *Workspace) mergeMade(it outbox.Item) (bool, error) {
+	op, ok := mergeOf(it)
+	gh := w.GitHub()
+	if !ok || gh == nil {
+		return false, errors.New("could not ask whether it merged")
+	}
+	remote := w.WS().RemoteOf(op.Repo)
+	pr, err := gh.PRFromNumber(remote.Owner, remote.Name, op.Number)
+	if err != nil || pr == nil {
+		return false, fmt.Errorf("could not ask whether %s#%d merged: %v", op.Repo, op.Number, err)
+	}
+	return pr.State == "MERGED" || pr.MergedAt != "", nil
+}
+
+// mergeSettled is told what came of the merges asked of a pull request:
+// what's seen of it is read again, which takes a merge in as any is
+// (passing its step); one that wasn't merged is the step's to hear, and
+// yours, and isn't kept to send again: what's merged is what you looked
+// at, and that may have moved.
+func (w *Workspace) mergeSettled(_ string, sent, failed []outbox.Item) {
+	for _, it := range slices.Concat(sent, failed) {
+		op, ok := mergeOf(it)
+		if !ok {
+			continue
+		}
+		w.mergeAsked(op.Repo)
+		if m, err := w.Missions.Load(op.Mission); err == nil && w.GitHub() != nil {
+			// GitHub's asked now, and what the daemon keeps for its pages
+			// is what it answers: a page that reads as the step passes
+			// isn't shown the pull request as it was before the merge.
+			ms := []*mission.Mission{m}
+			if c := w.opts.PRs; c != nil {
+				w.WatchPRs(BuildMissionViewsFrom(w.WS(), c.Get(w.WS(), w.GitHub(), MissionRepos(ms)), ms))
+			} else {
+				w.WatchPRs(BuildMissionViews(w.WS(), w.GitHub(), ms))
+			}
+		}
+		e := mission.StepEvent{Kind: mission.StepSettled}
+		if it.State == outbox.Failed {
+			why := firstNonEmpty(strings.TrimSpace(it.Error), "no reason given")
+			e = mission.StepEvent{Kind: mission.StepMergeFailed, Text: why}
+			w.notify(notification.Notification{Source: notification.SourcePulls, Kind: notification.MergeFailed, Attention: true,
+				Text: fmt.Sprintf("%s#%d wasn't merged: %s", op.Repo, op.Number, why), Refs: []string{fmt.Sprintf("%s#%d", op.Repo, op.Number)}})
+			if q := w.opts.Outbox; q != nil {
+				logFailed(q.Drop(it.ID))
+			}
+		}
+		// The step it was asked at, if the mission's still there: passed
+		// by its merge, it's nobody's to tell.
+		if _, err := w.advance(op.Mission, op.Step, e, AsWS); err != nil && !errors.Is(err, errStepMoved) {
+			w.stepFailed(op.Mission, op.Step, "say what came of merging at", err)
+		}
+	}
 }

@@ -12,6 +12,9 @@ import (
 
 	"github.com/withworkspace/workspace/internal/config"
 	"github.com/withworkspace/workspace/internal/github"
+	"github.com/withworkspace/workspace/internal/mission"
+	"github.com/withworkspace/workspace/internal/notification"
+	"github.com/withworkspace/workspace/internal/outbox"
 	"github.com/withworkspace/workspace/internal/pulls"
 	"github.com/withworkspace/workspace/internal/ref"
 )
@@ -349,5 +352,209 @@ func TestMergeMissionPR_NotAttached(t *testing.T) {
 	refusedWith(t, err, "not-attached")
 	if len(gh.merged) > 0 {
 		t.Fatalf("merged %v", gh.merged)
+	}
+}
+
+// stepMergeFixture is missionMergeFixture with the mission at an Open
+// Pull Request step whose pull request is frontend#5, seen ready to
+// merge, a GitHub that merges what it's asked to, and an outbox, as the
+// daemon has.
+func stepMergeFixture(t *testing.T) (*Workspace, *mergeGitHub) {
+	t.Helper()
+	was := followMergeEvery
+	followMergeEvery = time.Millisecond
+	t.Cleanup(func() { followMergeEvery = was })
+	w, gh := missionMergeFixture(t)
+	plan := "## Z\n- Merged.\n## Stops early\n- None.\n## Steps\n1. Open Pull Request\n   - in: `frontend/fix`\n2. Review: what merged.\n"
+	if err := w.Missions.WritePlan("cache", plan); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := w.Missions.SeePR("cache", "frontend/fix", mission.SeenPR{Number: 5, Asked: true, Checks: "success", Review: "APPROVED"}); err != nil {
+		t.Fatal(err)
+	}
+	open := func() []github.PR {
+		var out []github.PR
+		for _, p := range gh.prs {
+			if p.State == "OPEN" {
+				out = append(out, *p)
+			}
+		}
+		return out
+	}
+	gh.OpenPRsFn = func(org, repo string) ([]github.PR, error) { return open(), nil }
+	gh.PRsForRepoFn = func(org, repo string) ([]github.PR, error) { return open(), nil }
+	gh.MergedPRsForRepoFn = func(org, repo string) ([]github.PR, error) {
+		var out []github.PR
+		for _, p := range gh.prs {
+			if p.State == "MERGED" {
+				out = append(out, *p)
+			}
+		}
+		return out, nil
+	}
+	gh.MergePRFn = func(org, repo string, n int, ask github.MergeAsk) (github.Merging, error) {
+		gh.merged = append(gh.merged, fmt.Sprintf("#%d %s %s", n, ask.Head, ask.Method))
+		for _, p := range gh.prs {
+			if p.Number == n && gh.answer.Status != github.MergeFailed {
+				p.State, p.MergedAt = "MERGED", "2026-12-01T10:00:00Z"
+			}
+		}
+		return gh.answer, nil
+	}
+	q := &outbox.Queue{Root: w.Root()}
+	w.opts.Outbox = q
+	w.MergeBehind(q)
+	q.Resume()
+	t.Cleanup(func() { q.Stop(time.Second) })
+	return w, gh
+}
+
+func leadOf(t *testing.T, w *Workspace) mission.Headline {
+	t.Helper()
+	d, err := w.Mission("cache")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(d.Headlines) == 0 {
+		t.Fatal("no headline")
+	}
+	return d.Headlines[0]
+}
+
+// Merging the pull request of the step a mission's at is the step's: the
+// press answers at once, with the step merging and the mission ws's; the
+// merge is asked of GitHub behind, and passes the step once it's made.
+func TestMergeMissionPR_AtItsStepIsSentBehind(t *testing.T) {
+	w, gh := stepMergeFixture(t)
+	// GitHub holds its answer till the test has looked at the mission
+	// as the press leaves it.
+	hold := make(chan struct{})
+	merge := gh.MergePRFn
+	gh.MergePRFn = func(org, repo string, n int, ask github.MergeAsk) (github.Merging, error) {
+		<-hold
+		return merge(org, repo, n, ask)
+	}
+	// As GitHub has answered of merges that went through: asked how one's
+	// going, Not Found; the pull request itself says it merged.
+	gh.answer = github.Merging{ID: "m1", Status: github.MergePending}
+	gh.MergeStatusFn = func(org, repo string, n int, id string) (github.Merging, error) {
+		return github.Merging{}, errors.New("could not check the merge of frontend#5: Not Found")
+	}
+	out, err := w.MergeMissionPR("cache", "frontend#5", MergeNow, AsYou)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if out.String() != "Merging frontend#5." || len(gh.merged) != 0 {
+		t.Fatalf("said %q, merged %v before the press answered", out, gh.merged)
+	}
+	if p := phaseOf(t, w, 1); p.Name != mission.PRStepMerging || p.Yield.Kind != mission.YieldBusy || p.Text != "frontend#5" || p.By != "you" {
+		t.Fatalf("pressed = %+v", p)
+	}
+	if h := leadOf(t, w); h.Court != mission.CourtAgent || h.Text != "Merging frontend#5" {
+		t.Errorf("the mission reads %q, in court %q", h.Text, h.Court)
+	}
+	// Pressed again meanwhile, it's being merged already.
+	_, err = w.MergeMissionPR("cache", "frontend#5", MergeNow, AsYou)
+	refusedWith(t, err, "merging")
+
+	close(hold)
+	w.opts.Outbox.Wait()
+	if !slices.Equal(gh.merged, []string{"#5 h5 squash"}) {
+		t.Fatalf("merged %v", gh.merged)
+	}
+	if st := stepOf(t, w, 1); !st.Accepted() || st.Record.AcceptedBy != "ws" || st.Record.Why != "frontend/fix's pull request merged" {
+		t.Errorf("merged: step 1 = %+v", st.Record)
+	}
+	if left, _ := outbox.In(w.Root(), ""); len(left) != 0 {
+		t.Errorf("left in the outbox: %+v", left)
+	}
+}
+
+// A merge GitHub refuses comes back to the step: it's where it stood,
+// with why in the mission's log, and you're told. It isn't kept to send
+// again.
+func TestMergeMissionPR_AtItsStepNotMerged(t *testing.T) {
+	w, gh := stepMergeFixture(t)
+	gh.answer = github.Merging{Status: github.MergeFailed, Why: "a required status check is expected"}
+	if _, err := w.MergeMissionPR("cache", "frontend#5", MergeNow, AsYou); err != nil {
+		t.Fatal(err)
+	}
+	w.opts.Outbox.Wait()
+	if p := phaseOf(t, w, 1); p.Name != mission.PRStepReady || p.Yield.Kind != mission.YieldDo {
+		t.Fatalf("not merged = %+v", p)
+	}
+	if h := leadOf(t, w); h.Court != mission.CourtYou || h.Kind != mission.KindMerge {
+		t.Errorf("the mission reads %q (%s), in court %q", h.Text, h.Kind, h.Court)
+	}
+	events, _ := w.Missions.ReadLog("cache", 0)
+	if !slices.ContainsFunc(events, func(e mission.Event) bool {
+		return strings.Contains(e.Text, "frontend#5 wasn't merged: GitHub did not merge frontend#5: a required status check is expected")
+	}) {
+		t.Errorf("the log doesn't say why: %v", events)
+	}
+	notes, _ := notification.List(w.Root(), notification.Filter{})
+	if !slices.ContainsFunc(notes, func(n notification.Notification) bool {
+		return n.Kind == notification.MergeFailed && strings.Contains(n.Text, "frontend#5 wasn't merged")
+	}) {
+		t.Errorf("you weren't told: %+v", notes)
+	}
+	if left, _ := outbox.In(w.Root(), ""); len(left) != 0 {
+		t.Errorf("left in the outbox: %+v", left)
+	}
+}
+
+// What can be seen to stop it from what ws keeps of the pull request is
+// refused as the press is made, not found out behind.
+func TestMergeMissionPR_AtItsStepRefusedAtOnce(t *testing.T) {
+	w, gh := stepMergeFixture(t)
+	gh.prs[0].StatusRollup = "pending"
+	w.opts.PRs = NewPRCache()
+	w.opts.PRs.Get(w.WS(), gh, []string{"frontend"})
+	_, err := w.MergeMissionPR("cache", "frontend#5", MergeNow, AsYou)
+	refusedWith(t, err, "not-ready")
+	if p := stepOf(t, w, 1).Phase(); p != nil && p.Name == mission.PRStepMerging {
+		t.Errorf("refused, and merging: %+v", p)
+	}
+	if len(gh.merged) != 0 {
+		t.Errorf("merged %v", gh.merged)
+	}
+}
+
+// A merge GitHub does in the background that it then can't be asked
+// about is followed by asking the pull request itself, and not for
+// ever: the daemon's, behind, stops once it's merged or its time is up.
+func TestMergePR_FollowedByThePullRequestItself(t *testing.T) {
+	was, wasFor := followMergeEvery, followMergeFor
+	followMergeEvery = time.Millisecond
+	t.Cleanup(func() { followMergeEvery, followMergeFor = was, wasFor })
+	w, gh := mergeFixture(t, readyPR(5, "fix", "main"))
+	gh.answer = github.Merging{ID: "m1", Status: github.MergePending}
+	asked := 0
+	gh.MergeStatusFn = func(org, repo string, n int, id string) (github.Merging, error) {
+		if asked++; asked == 3 {
+			gh.prs[0].State, gh.prs[0].MergedAt = "MERGED", "2026-12-01T10:00:00Z"
+		}
+		return github.Merging{}, errors.New("could not check the merge of frontend#5: Not Found")
+	}
+	out, err := w.MergePR("frontend", 5, MergeAsk{}, AsYou)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if out.Status != github.MergeMerged || !slices.Equal(gh.deleted, []string{"fix"}) || asked != 3 {
+		t.Fatalf("status %q, deleted %v, asked %d times", out.Status, gh.deleted, asked)
+	}
+	said, _ := os.ReadFile(filepath.Join(w.Root(), ".ws", "exec.log"))
+	if n := strings.Count(string(said), "asking how merging frontend#5 goes"); n != 1 {
+		t.Errorf("said it couldn't ask %d times, want once", n)
+	}
+
+	// One that never merges is left once its time is up.
+	w, gh = mergeFixture(t, readyPR(5, "fix", "main"))
+	gh.answer = github.Merging{ID: "m1", Status: github.MergePending}
+	gh.later = github.Merging{ID: "m1", Status: github.MergePending}
+	followMergeFor = 30 * time.Millisecond
+	out, err = w.MergePR("frontend", 5, MergeAsk{}, AsYou)
+	if err != nil || out.Status != github.MergePending {
+		t.Fatalf("never merged: %+v, %v", out, err)
 	}
 }

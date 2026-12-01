@@ -88,6 +88,11 @@ const (
 	// tried to.
 	StepPRMerged = "pr-merged"
 	StepPROpened = "pr-opened"
+	// StepMergeAsked: you asked for the step's pull request (Text,
+	// repo#N) to be merged, at the commit you saw it at (Said).
+	// StepMergeFailed: it wasn't (Text says why).
+	StepMergeAsked  = "merge-asked"
+	StepMergeFailed = "merge-failed"
 	// StepPassed: it's done, by what happened at it (its checks met, its
 	// verifier's bundle showing them, every run of it done): Text says
 	// what, By for whom it's recorded.
@@ -208,6 +213,10 @@ const (
 	// EffectSendBackWork: send the work a Verify step found unmet back
 	// to the crew who made it (Who). It comes to a StepSentBack.
 	EffectSendBackWork = "send-back-work"
+	// EffectMerge: have the step's pull request Text (repo#N) merged, at
+	// the commit Why. It's done behind: its merge is a StepPRMerged, as
+	// any is, and its not merging a StepMergeFailed.
+	EffectMerge = "merge"
 )
 
 // Effect is one thing for ws to do.

@@ -1,6 +1,10 @@
 package mission
 
-import "time"
+import (
+	"fmt"
+	"strings"
+	"time"
+)
 
 // Open Pull Request, as a machine. What opens the pull request, writes
 // it, sends a capsule that won't merge back to its crew and reads what
@@ -17,6 +21,8 @@ import "time"
 //	deciding     it's red, and the orchestrator's run is under way: it's
 //	             looking at what to do about it
 //	ready        it's ready to merge: yours
+//	merging      you asked for it to be merged, and ws is having GitHub
+//	             merge it
 //	yours        ws asked you something of it (it couldn't be opened, a
 //	             review's wanted first, a draft is green)
 //
@@ -36,6 +42,7 @@ const (
 	PRStepRed      = "red"
 	PRStepDeciding = "deciding"
 	PRStepReady    = "ready"
+	PRStepMerging  = "merging"
 	PRStepYours    = "yours"
 )
 
@@ -44,7 +51,18 @@ const (
 var (
 	prOpenWithin  = 5 * time.Minute
 	prWriteWithin = 20 * time.Minute
+	prMergeWithin = 5 * time.Minute
 )
+
+// MergingPR is the pull request (repo#N) the step's being merged at now,
+// as you asked: "" when it isn't, or the merge is past the time it had.
+func (st StageState) MergingPR(now time.Time) string {
+	p := st.Phase()
+	if p == nil || p.Name != PRStepMerging || st.Step == nil || st.Step.Type != StepOpenPR || now.After(p.Yield.Until) {
+		return ""
+	}
+	return p.Text
+}
 
 // PRStandOf is where a pull request that's open stands, as GitHub was
 // last seen to say: nothing known of it yet (asking), red, waiting on
@@ -69,6 +87,9 @@ func prPhase(name, who string, now time.Time) StepPhase {
 	switch name {
 	case PRStepOpening:
 		return StepPhase{Name: name, Yield: busyYield(now.Add(prOpenWithin))}
+	case PRStepMerging:
+		// who is the pull request, here.
+		return StepPhase{Name: name, Yield: busyYield(now.Add(prMergeWithin)), Text: who}
 	case PRStepWriting:
 		return StepPhase{Name: name, Yield: agentYield("PR writer", now.Add(prWriteWithin))}
 	case PRStepCrew:
@@ -151,9 +172,10 @@ func (prKind) Adopt(c StepCtx) StepPhase { return prRests(c) }
 func (prKind) On(c StepCtx, p StepPhase, e StepEvent) Next {
 	switch e.Kind {
 	case StepMoved:
-		// Something around it moved. While ws is opening it, that's what
-		// it waits on; else it's where it now rests.
-		if p.Name == PRStepOpening {
+		// Something around it moved. While ws is opening it, or having
+		// it merged, that's what it waits on; else it's where it now
+		// rests.
+		if p.Name == PRStepOpening || p.Name == PRStepMerging {
 			return Next{}
 		}
 		rests := prRests(c)
@@ -166,6 +188,30 @@ func (prKind) On(c StepCtx, p StepPhase, e StepEvent) Next {
 	case StepPROpened:
 		// ws has opened it, or tried: where that leaves it.
 		return to(p, prRests(c))
+	case StepMergeAsked:
+		// Yours to ask, and from then ws's: GitHub is asked behind, and
+		// what comes of it comes back (its merge, or why not).
+		if p.Name == PRStepOpening || p.Name == PRStepMerging {
+			return Next{}
+		}
+		merging := prPhase(PRStepMerging, e.Text, c.Now)
+		merging.By = e.By
+		return Next{Phase: &merging, Effects: []Effect{{Kind: EffectActed, By: e.By}, {Kind: EffectMerge, Text: e.Text, Why: e.Said}},
+			Said: "Merging " + e.Text + "."}
+	case StepMergeFailed:
+		if p.Name != PRStepMerging {
+			return Next{}
+		}
+		// It wasn't merged: where it stands again, with why in the log.
+		next := to(p, prRests(c))
+		next.Effects = []Effect{{Kind: EffectLog, Text: fmt.Sprintf("%s wasn't merged: %s", p.Text, strings.TrimSuffix(e.Text, "."))}}
+		return next
+	case StepSettled:
+		// What ws was having done to it is over, and it hasn't merged
+		// (it's in its base's merge queue): where it stands.
+		if p.Name == PRStepMerging {
+			return to(p, prRests(c))
+		}
 	case StepPRMerged:
 		return Next{Exit: &StepExit{By: "ws", Why: e.Text + "'s pull request merged", Settled: "pull request merged", Plain: true,
 			After: []Effect{{Kind: EffectUnask}}}}
@@ -182,12 +228,23 @@ func (prKind) On(c StepCtx, p StepPhase, e StepEvent) Next {
 			again := prPhase(PRStepOpening, "", c.Now)
 			return Next{Phase: &again, Effects: []Effect{{Kind: EffectOpenPR}}}
 		}
+		if p.Name == PRStepMerging {
+			// What's to be sent to GitHub is kept, and the daemon that
+			// starts takes it up: it waits on that, for the time it has.
+			return Next{}
+		}
 		return to(p, prRests(c))
 	case StepTick:
 		if p.Yield.Until.IsZero() || !e.Now.After(p.Yield.Until) {
 			return Next{}
 		}
 		switch p.Name {
+		case PRStepMerging:
+			// Nothing came of asking for it to be merged, in the time it
+			// had: where it stands, with that said.
+			next := to(p, prRests(c))
+			next.Effects = []Effect{{Kind: EffectLog, Text: fmt.Sprintf("nothing was heard of merging %s: it's where GitHub last said it stands", p.Text)}}
+			return next
 		case PRStepOpening:
 			// Opening it was lost (ws went while it was): open it again.
 			again := prPhase(PRStepOpening, "", e.Now)

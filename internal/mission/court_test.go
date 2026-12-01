@@ -365,6 +365,10 @@ func TestResolve_EveryMissionIsInOneCourt(t *testing.T) {
 			s.PRs = []PRFacts{{Capsule: "api/fix", Ref: "api#88", URL: "u", Review: "APPROVED", Checks: "success"}}
 			s.M.Orchestrating = &OrchestratorRun{For: "c1 (done)", Since: now.Add(-time.Second), Until: now.Add(time.Minute)}
 		}, court: CourtYou, kind: KindMerge, group: GroupNeedsYou, verb: VerbMerge},
+		{name: "PR ready to merge as last fetched, which ws has seen merge", state: Review, edit: func(s *Snapshot) {
+			s.PRs = []PRFacts{{Capsule: "api/fix", Ref: "api#88", URL: "u", Review: "APPROVED", Checks: "success"}}
+			s.M.Capsules = []Capsule{{Repo: "api", Name: "fix", SeenPR: &SeenPR{Number: 88, Merged: true}}}
+		}, court: CourtOutside, kind: KindAwaitingReview, group: GroupWaiting},
 		{name: "PR's review asks for changes", state: Review, edit: func(s *Snapshot) {
 			s.PRs = []PRFacts{{Capsule: "api/fix", Ref: "api#88", Review: "CHANGES_REQUESTED"}}
 		}, court: CourtYou, kind: KindChangesRequested, group: GroupNeedsYou, verb: VerbOpen},
