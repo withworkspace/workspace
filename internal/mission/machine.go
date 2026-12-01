@@ -163,7 +163,7 @@ func MachineOf(s Snapshot) Machine {
 			// or an agent's turn is of something under way, which its
 			// record catches up with: a merge ws is about to take in.)
 			kind, text := ProblemDrift, fmt.Sprintf("step %d is kept as %s (%s), and reads as %s (%s)", m.Step, p.Name, p.Yield.Kind, m.Route.Name, m.Route.Yield.Kind)
-			if st, ok := s.currentStep(); ok && st.Step.Type == StepOpenPR && s.asLastSeen(p.Yield.Court()) {
+			if st, ok := s.currentStep(); ok && st.Step.Type == StepOpenPR && s.asLastSeen(m.Route.Path, p.Yield.Court()) {
 				kind = ProblemBehind
 				text = fmt.Sprintf("step %d is kept as %s (%s), as its pull request was last seen; GitHub now says %s (%s), which ws takes in when it next looks", m.Step, p.Name, p.Yield.Kind, m.Route.Name, m.Route.Yield.Kind)
 			}
@@ -173,11 +173,11 @@ func MachineOf(s Snapshot) Machine {
 	return m
 }
 
-// asLastSeen reports whether the mission's route would be in court with
-// its pull requests as the record last saw them, in place of what GitHub
-// says of them now: what's kept and what's shown then differ only by
-// what ws hasn't taken in yet.
-func (s Snapshot) asLastSeen(court Court) bool {
+// asLastSeen reports whether what's raised at path would be in court
+// with the mission's pull requests as its record last saw them, in place
+// of what GitHub says of them now: what's kept and what's shown then
+// differ only by what ws hasn't taken in yet.
+func (s Snapshot) asLastSeen(path string, court Court) bool {
 	seen := s
 	seen.PRs = nil
 	for _, c := range s.M.Capsules {
@@ -190,7 +190,7 @@ func (s Snapshot) asLastSeen(court Court) bool {
 			Unasked: !p.Asked && p.Review == "" && p.Checks == "" && !p.Conflict && !p.Blocked})
 	}
 	for _, h := range seen.Headlines() {
-		if OnRoute(h.Path) {
+		if h.Path == path {
 			return h.Yield.Court() == court
 		}
 	}

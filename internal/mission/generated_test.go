@@ -28,7 +28,8 @@ const genPlan = "## Z\n- Done.\n## Stops early\n- None.\n## Steps\n" +
 	"8. Wait: It's deployed.\n   - on: the platform team\n" +
 	"9. Open Pull Request\n   - in: `api`\n" +
 	"10. Plan: What's next.\n" +
-	"11. Work: Tidy up.\n   - in: `api`\n   - only if: there's anything to tidy\n"
+	"11. Work: Tidy up.\n   - in: `api`\n   - only if: there's anything to tidy\n" +
+	"12. Land\n   - in: `records`\n"
 
 // generated is a mission at step at (from 1), with what's around it
 // picked by r, and what was picked, in words.
@@ -38,19 +39,27 @@ func generated(t *testing.T, r *rand.Rand) (Snapshot, string) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	at := 1 + r.Intn(len(plan.Steps))
+	// One past its last step is every step passed: at Z.
+	at := 1 + r.Intn(len(plan.Steps)+1)
+	atZ := at > len(plan.Steps)
 	ago := func(d time.Duration) *time.Time { v := genNow.Add(-d); return &v }
 	pick := func(of ...string) string { return of[r.Intn(len(of))] }
 	var said []string
 	say := func(format string, a ...any) { said = append(said, fmt.Sprintf(format, a...)) }
-	say("step %d (%s)", at, plan.Steps[at-1].Type)
 
-	m := &Mission{Slug: "s", Title: "T", Plan: plan, Capsules: []Capsule{{Repo: "api", Name: "fix"}}}
+	m := &Mission{Slug: "s", Title: "T", Plan: plan, Capsules: []Capsule{{Repo: "api", Name: "fix"}, {Repo: "records", Name: "fix"}}}
 	for i := 1; i < at; i++ {
 		m.Stages = append(m.Stages, StageRecord{N: i, Of: len(plan.Steps), Text: plan.Steps[i-1].Text, Accepted: ago(2 * time.Hour)})
 	}
-	rec := StageRecord{N: at, Of: len(plan.Steps), Text: plan.Steps[at-1].Text, Started: ago(time.Hour)}
-	step := plan.Steps[at-1]
+	var rec StageRecord
+	var step Step
+	if atZ {
+		say("at Z")
+	} else {
+		rec = StageRecord{N: at, Of: len(plan.Steps), Text: plan.Steps[at-1].Text, Started: ago(time.Hour)}
+		step = plan.Steps[at-1]
+		say("step %d (%s)", at, step.Type)
+	}
 
 	// Crew: none, or up to two, each somewhere.
 	for i := 0; i < r.Intn(3); i++ {
@@ -116,7 +125,11 @@ func generated(t *testing.T, r *rand.Rand) (Snapshot, string) {
 	}
 
 	// Tasks of yours.
-	switch pick("none", "none", "the step's", "a question", "both") {
+	tasks := pick("none", "none", "the step's", "a question", "both")
+	if atZ && tasks != "none" {
+		tasks = "a question"
+	}
+	switch tasks {
 	case "the step's", "both":
 		verb := map[string]string{StepWork: TaskChecks, StepVerify: TaskChecks, StepReview: TaskReview, StepDecide: TaskAnswer, StepLand: TaskLand,
 			StepWait: TaskDo, StepOpenPR: TaskApprove, StepPlan: TaskApprove}[step.Type]
@@ -137,7 +150,7 @@ func generated(t *testing.T, r *rand.Rand) (Snapshot, string) {
 	}
 
 	// The marks ws keeps.
-	if r.Intn(5) == 0 {
+	if !atZ && r.Intn(5) == 0 {
 		m.Launching = &Launching{What: fmt.Sprintf("step %d", at), Since: genNow.Add(-time.Second)}
 		say("launching")
 	}
@@ -163,9 +176,25 @@ func generated(t *testing.T, r *rand.Rand) (Snapshot, string) {
 		m.Waiting = &Proposal{Text: "the platform team", By: "orchestrator", At: genNow}
 		say("waiting, as the orchestrator said")
 	}
-	if r.Intn(10) == 0 {
+	if !atZ && r.Intn(10) == 0 {
 		m.Moving = &Moving{Step: at - 1, Since: genNow.Add(-time.Second)}
 		say("moving")
+	}
+	// An ending suggested, as the orchestrator or crew may at any step,
+	// and do at Z.
+	if r.Intn(12) == 0 || atZ && r.Intn(2) == 0 {
+		how := pick("landed", "answered", "handed on", "only that it looks finished")
+		c := &Conclusion{Text: "It's done.", By: "orchestrator", At: genNow.Add(-time.Minute), Z: []ZCheck{{Z: "Done.", Met: true, How: "seen"}}}
+		switch how {
+		case "landed":
+			c.Ending = EndLanded
+		case "answered":
+			c.Ending = EndAnswered
+		case "handed on":
+			c.Ending, c.To = EndHandedOn, []string{"another"}
+		}
+		m.Conclude = c
+		say("an ending suggested: %s", how)
 	}
 	// A pull request is written before there's one to see.
 	writing := step.Type == StepOpenPR && r.Intn(4) == 0
@@ -186,6 +215,50 @@ func generated(t *testing.T, r *rand.Rand) (Snapshot, string) {
 	// Its capsule's pull request, as it was last seen, and as the views
 	// then give it to the court.
 	s := Snapshot{M: m, State: Active, Now: genNow}
+	if atZ && r.Intn(2) == 0 {
+		s.CapsulesLanded = true
+		say("its work merged")
+	}
+	// What's beside its route: its documents' threads, its conversations,
+	// a capsule back for your review, commits to land.
+	if r.Intn(6) == 0 {
+		doc := DocReplies{Doc: "mission:notes.md", Name: "notes.md", Waiting: 1, Threads: []string{"t3"}}
+		switch what := pick("replies for you", "an agent answering", "to approve", "a change asked for", "a proposal to confirm"); what {
+		case "replies for you":
+			s.Threads.Replies = []DocReplies{doc}
+		case "an agent answering":
+			s.Threads.Answering = []DocReplies{doc}
+		case "to approve":
+			s.Threads.Approve = []DocReplies{doc}
+		case "a change asked for":
+			s.Threads.Blocking = []string{"t3"}
+		case "a proposal to confirm":
+			s.Threads.Proposed = []TalkProposed{{ID: "t4", Kinds: []string{"mission"}}}
+		}
+		say("a document thread")
+	}
+	if r.Intn(6) == 0 {
+		b := &BriefingTalk{ID: "t1"}
+		switch pick("answering", "waiting on you", "a revision to confirm", "open") {
+		case "answering":
+			b.Answering = true
+		case "waiting on you":
+			b.Waiting = true
+		case "a revision to confirm":
+			b.PlanWhy = "it drops a checkpoint"
+		}
+		s.Threads.Briefing = b
+		say("the planner's conversation")
+	}
+	if r.Intn(10) == 0 {
+		s.ReReview = []ReReview{{Capsule: "api/fix", Review: "r1", Answered: 1, Total: 2}}
+		say("back for re-review")
+	}
+	if step.Type == StepLand && r.Intn(4) > 0 || r.Intn(10) == 0 {
+		d := DirectFacts{Capsule: "records/fix", Branch: "main", Ahead: r.Intn(3), Dirty: r.Intn(4) == 0, Approved: r.Intn(2) == 0}
+		s.Direct = []DirectFacts{d}
+		say("records/fix %d ahead", d.Ahead)
+	}
 	if !writing && (step.Type == StepOpenPR || r.Intn(4) == 0) {
 		seen := map[string]*SeenPR{
 			"none":           nil,
@@ -199,15 +272,35 @@ func generated(t *testing.T, r *rand.Rand) (Snapshot, string) {
 			"conflicts":      {Number: 7, Asked: true, Conflict: true},
 			"blocked":        {Number: 7, Asked: true, Checks: "success", Blocked: true},
 			"merge unknown":  {Number: 7, Asked: true, Unknown: true},
+			"a draft":        {Number: 7, Asked: true, Draft: true, Checks: "success"},
+			"closed":         {Number: 7, Asked: true, Closed: true},
+			"merged":         {Number: 7, Asked: true, Merged: true},
+			"merged since":   {Number: 7, Asked: true, Checks: "success", Review: "APPROVED"},
+			"auto-merging":   {Number: 7, Asked: true, Checks: "pending", Review: "APPROVED"},
+			"moved on since": {Number: 7, Asked: true, Checks: "pending"},
 		}
-		how := pick("none", "opened", "needs nothing", "checks running", "checks failing", "changes asked", "in review", "approved", "conflicts", "blocked", "merge unknown")
+		how := pick("none", "opened", "needs nothing", "checks running", "checks failing", "changes asked", "in review", "approved", "conflicts", "blocked", "merge unknown",
+			"a draft", "closed", "merged", "merged since", "auto-merging", "moved on since")
 		if p := seen[how]; p != nil {
 			m.Capsules[0].SeenPR = p
-			s.PRs = []PRFacts{{Capsule: "api/fix", Ref: "api#7", Review: p.Review, Checks: p.Checks, Conflict: p.Conflict, Blocked: p.Blocked, MergeUnknown: p.Unknown, Unasked: !p.Asked}}
+			f := PRFacts{Capsule: "api/fix", Ref: "api#7", Merged: p.Merged, Review: p.Review, Checks: p.Checks, Conflict: p.Conflict, Blocked: p.Blocked, MergeUnknown: p.Unknown, Unasked: !p.Asked}
+			switch how {
+			case "merged since":
+				f.Merged = true // GitHub says so, and ws hasn't taken it in
+			case "auto-merging":
+				f.AutoMerge = true
+			case "moved on since":
+				f.Checks = pick("success", "failure") // what GitHub says now isn't what ws last saw
+			}
+			if !p.Closed {
+				s.PRs = []PRFacts{f}
+			}
 		}
 		say("pull request %s", how)
 	}
-	m.Stages = append(m.Stages, rec)
+	if !atZ {
+		m.Stages = append(m.Stages, rec)
+	}
 	return s, strings.Join(said, "; ")
 }
 
