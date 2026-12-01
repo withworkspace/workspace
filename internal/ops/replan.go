@@ -319,6 +319,16 @@ func stepWhose(st mission.StageState) string {
 func (w *Workspace) liftForPlan(slug string, p *mission.Plan, fixed int) []string {
 	var said []string
 	seen := map[string]bool{}
+	// Marked as setting up from the first capsule there is to lift (a
+	// fetch, a worktree and its hook, each) until they're done: it's
+	// ws's for as long, where a plan accepted on a mission under way
+	// would read as it did before.
+	marked := false
+	defer func() {
+		if marked {
+			logFailed(w.Missions.EndSettingUp(slug))
+		}
+	}()
 	for i, st := range p.Steps {
 		if i < fixed || st.Capsule == "" || seen[st.Capsule] {
 			continue
@@ -341,6 +351,9 @@ func (w *Workspace) liftForPlan(slug string, p *mission.Plan, fixed int) []strin
 		}
 		if m.HasCapsule(r, workspace.CapsuleName(name)) {
 			continue
+		}
+		if !marked && m.SettingUp == nil {
+			marked = w.Missions.StartSettingUp(slug, mission.SettingUp{}) == nil
 		}
 		joined, err := w.liftOrJoin(slug, r, name)
 		if err != nil {
