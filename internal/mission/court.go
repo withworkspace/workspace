@@ -721,8 +721,10 @@ func (s Snapshot) Headlines() []Headline {
 			Action: Action{Verb: VerbReviewDoc, Label: "read replies on " + r.Name, Target: r.Doc}})
 	}
 	// Its briefing conversation, until ws is starting it: confirmed, what
-	// its agent last said isn't waiting on you any more.
-	if b := s.Threads.Briefing; b != nil && s.State == Briefing && m.Launching == nil {
+	// its agent last said isn't waiting on you any more. That's from the
+	// go-ahead, while its capsules are set up and before it's confirmed
+	// on its record (SettingUp.Start).
+	if b := s.Threads.Briefing; b != nil && s.State == Briefing && m.Launching == nil && !m.goingAhead() {
 		switch {
 		case b.Answering:
 			add(Headline{Yield: agentYield("briefing agent", time.Time{}), Path: routePath("briefing"), Kind: KindBriefing, Label: "● briefing", By: b.ID,

@@ -228,6 +228,14 @@ func TestBriefAccepted_SetUpBehind(t *testing.T) {
 	if c, err = talks.Propose(c.ID, p); err != nil {
 		t.Fatal(err)
 	}
+	// You asked about it, and its agent answered with nothing new to
+	// propose: its last word is the agent's, and it waits on you.
+	talks.Say(c.ID, conversation.Turn{By: conversation.Agent, At: time.Now(), Body: "Proposed."})
+	talks.Say(c.ID, conversation.Turn{By: conversation.You, At: time.Now(), Body: "Does it need the review?"})
+	talks.Say(c.ID, conversation.Turn{By: conversation.Agent, At: time.Now(), Body: "It does: no changes needed."})
+	if c, _ = talks.Load(c.ID); !c.WaitingOnYou() {
+		t.Fatalf("answered, not waiting on you: %+v", c.Turns)
+	}
 	said, slug, err := w.SettleProposal(m.Slug, c.ID, len(c.Proposals), true, ProposalEdits{})
 	if err != nil || !strings.HasSuffix(said, "Setting up its capsules, then starting it.") {
 		t.Fatalf("accepted: %q, %v", said, err)
@@ -243,6 +251,15 @@ func TestBriefAccepted_SetUpBehind(t *testing.T) {
 		return h.Label == "… setting up" && h.Court == mission.CourtAgent
 	}) {
 		t.Errorf("headlines: %+v", hs)
+	}
+	// It's ws's from the go-ahead: what its briefing agent last said
+	// isn't waiting on you while it's set up.
+	d, err := w.Mission(slug)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(d.Headlines) != 1 || d.Headlines[0].Label != "… setting up" {
+		t.Errorf("setting up, the mission says: %+v", d.Headlines)
 	}
 
 	if said := w.SetUpBehind(slug); !strings.Contains(said, "Under way") {
