@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/withworkspace/workspace/internal/github"
+	"github.com/withworkspace/workspace/internal/job"
 	"github.com/withworkspace/workspace/internal/mission"
 )
 
@@ -255,17 +256,21 @@ func TestAdvance_OpenPullRequest(t *testing.T) {
 	if _, _, _, p, kept, ok := w.machineStep("cache"); !ok || kept != 0 || p.Name != mission.PRStepOpen {
 		t.Fatalf("adopted as %+v (kept %d, %v)", p, kept, ok)
 	}
+	// Red, the orchestrator's asked for (deciding, while its run lasts),
+	// and with that over and nothing done about it, it's yours.
 	watchPR(t, w, github.PR{State: "OPEN", StatusRollup: "failure"})
-	if p := phaseOf(t, w, 1); p.Name != mission.PRStepRed || p.Yield.Kind != mission.YieldDo || p.Epoch != 1 {
-		t.Errorf("checks failing = %+v", p)
+	red := phaseOf(t, w, 1)
+	if red.Name != mission.PRStepRed || red.Yield.Kind != mission.YieldDo {
+		t.Errorf("checks failing = %+v", red)
 	}
 	watchPR(t, w, github.PR{State: "OPEN", StatusRollup: "success", ReviewDecision: "REVIEW_REQUIRED"})
-	if p := phaseOf(t, w, 1); p.Name != mission.PRStepOpen || p.Yield.Kind != mission.YieldOutside || p.Epoch != 2 {
-		t.Errorf("waiting for review = %+v", p)
+	open := phaseOf(t, w, 1)
+	if open.Name != mission.PRStepOpen || open.Yield.Kind != mission.YieldOutside || open.Epoch != red.Epoch+1 {
+		t.Errorf("waiting for review = %+v", open)
 	}
 	// A write of its record that changes nothing it rests on leaves it.
 	w.Missions.Update("cache", func(m *mission.Mission) error { m.Dispatches++; return nil })
-	if p := phaseOf(t, w, 1); p.Epoch != 2 {
+	if p := phaseOf(t, w, 1); p.Epoch != open.Epoch {
 		t.Errorf("after another write = %+v", p)
 	}
 	pr := github.PR{Number: 5}
@@ -493,4 +498,29 @@ func TestAdvance_APullRequestThatNeedsNothingIsReady(t *testing.T) {
 		t.Errorf("asked, and it needs nothing = %+v", p)
 	}
 	at(t, w, 1, mission.PRStepReady)
+}
+
+// The orchestrator is marked as looking from when it's asked for, not
+// from when the daemon takes its job: between the two the mission would
+// read as yours, or nobody's. One the daemon never takes is nobody's
+// again within a minute.
+func TestNotify_MarksTheOrchestratorAsItsAskedFor(t *testing.T) {
+	w, _, _ := workFixture(t, "")
+	asked := 0
+	w.opts.Jobs = JobsOf(func(job.Job) { asked++ }, job.Orchestrate) // a daemon that hasn't taken it yet
+	before := time.Now()
+	if !w.Notify("cache", mission.OrchestratorEvent{Trigger: "pr"}) || asked != 1 {
+		t.Fatalf("asked for %d times", asked)
+	}
+	r := mustLoad(t, w, "cache").Orchestrating
+	if r == nil || r.For != "a change to a PR" || r.Until.Before(before.Add(30*time.Second)) || r.Until.After(time.Now().Add(orchestrateWithin)) {
+		t.Fatalf("asked for, marked %+v", r)
+	}
+	// With the orchestrator off, nothing's marked.
+	off := false
+	w.Config().Orchestrator.Enabled = &off
+	w.Missions.Update("cache", func(m *mission.Mission) error { m.Orchestrating = nil; return nil })
+	if w.Notify("cache", mission.OrchestratorEvent{Trigger: "pr"}) || mustLoad(t, w, "cache").Orchestrating != nil {
+		t.Errorf("off, and marked")
+	}
 }

@@ -198,6 +198,15 @@ func (w *Workspace) verifyAgain(m *mission.Mission, crewID string) string {
 	if !ok {
 		return ""
 	}
+	if w.takes(job.Verify) {
+		// Marked as starting from now, not from when the daemon gets to
+		// the job (which waits its turn behind the mission's others):
+		// until then it would read as a step with nobody on it, yours.
+		// The job's own start takes the mark over, and ends it where no
+		// verifier is started.
+		_, err := w.Missions.StartLaunching(m.Slug, launchWhat(cur))
+		logFailed(err)
+	}
 	if w.start(job.Job{Kind: job.Verify, Mission: m.Slug, ID: crewID}) {
 		return fmt.Sprintf("step %d verifies it again: ws starts its verifier", cur.N)
 	}
@@ -212,6 +221,11 @@ func (w *Workspace) VerifyAgain(slug, crewID string) string {
 	m, err := w.Missions.Load(slug)
 	if err != nil {
 		return ""
+	}
+	// Marked as starting when it was asked for (verifyAgain): the mark
+	// goes once this is over, unless crew recorded under it took it over.
+	if l := m.Launching; l != nil {
+		defer func() { logFailed(w.Missions.EndLaunching(slug, *l)) }()
 	}
 	cur, ok := w.verifiesAgain(m, crewID)
 	if !ok {
@@ -248,5 +262,12 @@ func (w *Workspace) verifiesAgain(m *mission.Mission, crewID string) (mission.St
 func (w *Workspace) startVerifyingAgain(m *mission.Mission, cur mission.StageState) string {
 	// What ws asked the user of the last round is moot: it's verified again.
 	w.closeStepTasks(m.Slug, cur.N)
-	return fmt.Sprintf("step %d verifies it again: %s", cur.N, w.startVerifier(m, cur))
+	said := w.startVerifier(m, cur)
+	// How that came out is the step's to hear, as when it's first
+	// reached: a verifier that couldn't be started asks you, with why,
+	// in place of a step left with nobody on it and a line in a log.
+	if _, err := w.advance(m.Slug, cur.N, *w.started(m, cur.N, said), AsWS); err != nil {
+		w.stepFailed(m.Slug, cur.N, "say what came of starting its verifier at", err)
+	}
+	return fmt.Sprintf("step %d verifies it again: %s", cur.N, said)
 }

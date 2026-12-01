@@ -1,9 +1,12 @@
 package ops
 
 import (
+	"time"
+
 	"github.com/withworkspace/workspace/internal/execlog"
 	"github.com/withworkspace/workspace/internal/job"
 	"github.com/withworkspace/workspace/internal/mission"
+	"github.com/withworkspace/workspace/internal/orchestrator"
 )
 
 // Notify tells the orchestrator of an event on a mission, and says whether
@@ -30,9 +33,22 @@ func (w *Workspace) Notify(slug string, e mission.OrchestratorEvent) bool {
 			return false
 		}
 	}
+	if w.takes(job.Orchestrate) {
+		// Marked as it's asked for, here, not only as the daemon takes
+		// the job (a call away, from a command): between the two the
+		// mission would read as nobody's, or yours. It stands a minute,
+		// for the daemon to take it, which marks its run for as long as
+		// a run may be; one it never takes is nobody's again by then.
+		_, err := w.Missions.StartOrchestrating(slug, orchestrator.Describe(e.Crew, e.Trigger), orchestrateWithin)
+		logFailed(err)
+	}
 	w.start(job.Job{Kind: job.Orchestrate, Mission: slug, ID: e.Crew, Why: e.Trigger})
 	return true
 }
+
+// orchestrateWithin is how long the orchestrator has, once it's been
+// asked for, to be taken up by the daemon.
+const orchestrateWithin = time.Minute
 
 func describe(e mission.OrchestratorEvent) string {
 	if e.Crew == "" {

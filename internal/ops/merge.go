@@ -249,7 +249,11 @@ func (w *Workspace) MergePR(repo string, number int, ask MergeAsk, by Actor) (Me
 		go func() {
 			ctx, cancel := context.WithTimeout(w.opts.Life, followMergeFor)
 			defer cancel()
-			w.followMerge(ctx, gh, out)
+			if got := w.followMerge(ctx, gh, out); got.Status == github.MergePending && w.opts.Life.Err() == nil {
+				// Nobody's waiting on it to be told: you are.
+				w.notify(notification.Notification{Source: notification.SourcePulls, Kind: notification.MergeFailed, Attention: true,
+					Text: fmt.Sprintf("GitHub hadn't said %s merged after %s: look at it there", out.what(), followMergeFor), Refs: []string{out.Ref()}})
+			}
 		}()
 	case m.Status == github.MergePending:
 		// A command's: it waits, as it would have for a merge done at once.

@@ -237,11 +237,15 @@ func (w *Workspace) enterStep(m *mission.Mission, done string, st mission.StageS
 	case errors.Is(err, mission.ErrStageMoved):
 		return fmt.Sprintf("step %d was passed as it was reached", st.N)
 	case err != nil:
+		// Nobody's there to be told (it's reached behind an answer, or
+		// by ws): the mission's log says why it's at a step not begun.
+		w.stepFailed(m.Slug, st.N, "begin", err)
 		return fmt.Sprintf("could not begin step %d: %v", st.N, err)
 	}
 	var out Advanced
 	follows, err := w.follow(m.Slug, st, next, &out)
 	if err != nil {
+		w.stepFailed(m.Slug, st.N, "begin", err)
 		return err.Error()
 	}
 	if follows != nil {
@@ -256,6 +260,36 @@ func (w *Workspace) enterStep(m *mission.Mission, done string, st mission.StageS
 		}
 	}
 	return out.Said
+}
+
+// started is how starting crew at step n came out, for its kind to hear
+// (a StepStarted), as the record shows it now against the mission as it
+// was before: crew that weren't there, crew queued for the step, you
+// asked at it; or none of those, and it wasn't started, with what was
+// said of why.
+func (w *Workspace) started(before *mission.Mission, n int, said string) *mission.StepEvent {
+	e := &mission.StepEvent{Kind: mission.StepStarted, Text: mission.StartFailed, Said: said}
+	m, err := w.Missions.Load(before.Slug)
+	if err != nil {
+		return e
+	}
+	was := map[string]bool{}
+	for _, c := range before.Crew {
+		was[c.ID] = true
+	}
+	_, asked := m.StepTask(n)
+	switch {
+	case m.Dispatch != nil && (m.Dispatch.Stage == n || m.Dispatch.Stage == 0):
+		e.Text = mission.StartQueued
+	case asked:
+		e.Text = mission.StartAsked
+	}
+	for _, c := range m.Crew {
+		if !was[c.ID] && c.Role != mission.RoleBriefing && c.Ended == nil {
+			e.Text, e.Who = mission.StartLaunched, c.ID
+		}
+	}
+	return e
 }
 
 // errUnhandled is an answer the step's kind had nothing to say of.
@@ -485,30 +519,8 @@ func (w *Workspace) effect(slug string, st mission.StageState, f mission.Effect,
 		if err != nil {
 			return nil, wrap(err)
 		}
-		was := map[string]bool{}
-		for _, c := range m.Crew {
-			was[c.ID] = true
-		}
 		out.Said = w.startStage(m, st)
-		if m, err = w.Missions.Load(slug); err != nil {
-			return nil, wrap(err)
-		}
-		// How it came out, as the record now shows: crew that weren't
-		// there before, crew queued for this step, or you asked at it.
-		e := &mission.StepEvent{Kind: mission.StepStarted, Text: mission.StartFailed, Said: out.Said}
-		_, asked := m.StepTask(st.N)
-		switch {
-		case m.Dispatch != nil && (m.Dispatch.Stage == st.N || m.Dispatch.Stage == 0):
-			e.Text = mission.StartQueued
-		case asked:
-			e.Text = mission.StartAsked
-		}
-		for _, c := range m.Crew {
-			if !was[c.ID] && c.Role != mission.RoleBriefing && c.Ended == nil {
-				e.Text, e.Who = mission.StartLaunched, c.ID
-			}
-		}
-		return e, nil
+		return w.started(m, st.N, out.Said), nil
 	case mission.EffectRunChecks:
 		// In the workspace's daemon, as a job, where there is one: what
 		// they come to reaches the kind from there (RunChecks).

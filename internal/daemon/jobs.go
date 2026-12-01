@@ -63,6 +63,7 @@ func (d *daemon) runJob(j job.Job) error {
 		if said != "" {
 			execlog.Note(root, "checks "+j.Mission, "%s", said)
 		}
+		ctx.ChecksFailed(j.Mission, j.ID, err)
 		return err
 	case job.Verify:
 		if said := ctx.VerifyAgain(j.Mission, j.ID); said != "" {

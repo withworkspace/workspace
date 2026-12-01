@@ -104,7 +104,8 @@ func reposFixture(t *testing.T, plan string) (*Workspace, *[]string, *fakeHost) 
 	os.MkdirAll(filepath.Join(ws.RepoDir("backend"), "two"), 0o755)
 	var runs []string
 	host := &fakeHost{}
-	w := New(&config.Config{}, ws, nil, Options{Host: host, Jobs: JobsOf(func(j job.Job) { runs = append(runs, j.Mission+"/"+j.Why) }, job.Orchestrate)})
+	var w *Workspace
+	w = New(&config.Config{}, ws, nil, Options{Host: host, Jobs: JobsOf(func(j job.Job) { runs = append(runs, j.Mission+"/"+j.Why); ranOrchestrator(w, j) }, job.Orchestrate)})
 	harness.Register(fakeHarness{})
 	w.Config().Crew.Harness = "fake-crew"
 	m, _ := w.Missions.Create("Cache")

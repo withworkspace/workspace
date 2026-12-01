@@ -27,7 +27,8 @@ func fixture(t *testing.T, brief string, capsules ...string) (*Workspace, *[]str
 		os.MkdirAll(filepath.Join(ws.RepoDir("frontend"), c), 0o755)
 	}
 	var runs []string
-	w := New(&config.Config{}, ws, nil, Options{Jobs: JobsOf(func(j job.Job) { runs = append(runs, j.Mission+"/"+j.Why) }, job.Orchestrate)})
+	var w *Workspace
+	w = New(&config.Config{}, ws, nil, Options{Jobs: JobsOf(func(j job.Job) { runs = append(runs, j.Mission+"/"+j.Why); ranOrchestrator(w, j) }, job.Orchestrate)})
 	m, err := w.Missions.Create("Cache")
 	if err != nil {
 		t.Fatal(err)
@@ -41,6 +42,16 @@ func fixture(t *testing.T, brief string, capsules ...string) (*Workspace, *[]str
 		}
 	}
 	return w, &runs
+}
+
+// ranOrchestrator is the daemon's queue taking the orchestrator's job, as
+// a test's stand-in for it does: a run that came and went, having done
+// nothing, so what Notify marked as it asked for it is over.
+func ranOrchestrator(w *Workspace, j job.Job) {
+	if w == nil || j.Kind != job.Orchestrate {
+		return
+	}
+	w.Missions.Update(j.Mission, func(m *mission.Mission) error { m.Orchestrating = nil; return nil }) //nolint:errcheck // a mark
 }
 
 func refusedWith(t *testing.T, err error, code string) {
