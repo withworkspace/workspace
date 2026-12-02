@@ -236,6 +236,11 @@ func showView(ctx *ops.Workspace, slug, ref string, full bool, asked showAsked) 
 			v, err := docView(ctx, ref, full)
 			return v, nil, err
 		}
+		if ref != "" && errors.Is(err, errNoMission) {
+			// It was a name that was asked for, not a mission: say the
+			// name's not known, and where else it might be.
+			return nil, nil, unknownName(ctx, ref)
+		}
 		return nil, nil, err
 	}
 	if ref == "" {
@@ -256,6 +261,47 @@ func showView(ctx *ops.Workspace, slug, ref string, full bool, asked showAsked) 
 		return nil, nil, err
 	}
 	return v, m, nil
+}
+
+// unknownName is ws show of a name nothing knows, with no mission to look
+// in: it says so, rather than that a mission's wanted, since whoever
+// asked had a name and not a mission. A mission's own things are still
+// asked for with one, so how is said too.
+func unknownName(ctx *ops.Workspace, ref string) error {
+	reads := "ws reads"
+	own := pluginsMayHave(ctx)
+	if own != "" {
+		reads = "ws or its plugins read"
+	}
+	return fmt.Errorf("ws knows nothing called %q. It isn't a name %s, and one of a mission's own things (brief, plan, s2) is asked for with its mission: --mission, $%s, or from its capsule. ws show --help lists what a ref can be.%s",
+		ref, reads, mission.EnvMission, own)
+}
+
+// pluginsMayHave is where else a name ws doesn't know might be read: the
+// commands of the workspace's plugins, on a line of its own, or "" with
+// none. A plugin's things ws wasn't told how to name (a board whose
+// config names no projects) are still its own commands' to read.
+func pluginsMayHave(ctx *ops.Workspace) string {
+	root := ctx.WS().Root
+	var helps []string
+	for _, name := range plugin.Installed(root) {
+		reg, ok := plugin.ReadRegistration(root, name)
+		if !ok {
+			continue
+		}
+		word := reg.CommandName(name)
+		if word == "" || !plugin.ValidName(word) {
+			continue
+		}
+		if values, err := plugin.Values(root, name); err != nil || len(plugin.Missing(reg, values)) > 0 {
+			continue // not set up: its commands wouldn't run
+		}
+		helps = append(helps, "ws "+word+" --help")
+	}
+	if len(helps) == 0 {
+		return ""
+	}
+	return "\nIf it's one of a plugin's things, its plugin's own commands may have it: " + strings.Join(helps, ", ") + "."
 }
 
 // showMission is the mission's own view: ws mission show.
@@ -359,7 +405,7 @@ func (g *graph) find(ref string) (*view, string, error) {
 		if av, ok := g.artifact(ref); ok {
 			return g.artifactView(av), av.Ref, nil
 		}
-		return nil, "", fmt.Errorf("mission %s has nothing called %q. A ref is one of:\n%s", g.m.Slug, ref, showRefs)
+		return nil, "", fmt.Errorf("mission %s has nothing called %q. A ref is one of:\n%s%s", g.m.Slug, ref, showRefs, pluginsMayHave(g.ctx))
 	}
 	return v, ref, err
 }
