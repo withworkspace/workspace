@@ -36,8 +36,12 @@ func resolveMission(ctx *ops.Workspace, slug string) (*mission.Mission, error) {
 			return m, nil
 		}
 	}
-	return nil, errors.New("no mission given: pass a mission slug, set " + mission.EnvMission + ", or run from a mission's capsule")
+	return nil, errNoMission
 }
+
+// errNoMission is a command that wants a mission and was given none, by
+// name, by $WS_MISSION or by where it's run.
+var errNoMission = errors.New("no mission given: pass a mission slug, set " + mission.EnvMission + ", or run from a mission's capsule")
 
 // envMission returns the mission named by $WS_MISSION, or nil when it is
 // unset. A set-but-missing mission is reported as an error so callers can warn.

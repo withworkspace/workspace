@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -68,6 +69,28 @@ func thingNow(root string, r wsref.Ref, kept plugin.KeptRef, full bool) (fields 
 		return nil, "", fmt.Errorf("%s hasn't told ws of %s, and says no more of its things than it's told", r.Plugin, r.ID)
 	}
 	return nil, "", err
+}
+
+// thingMore is what a thing's kind says has more of it than ws shows:
+// its plugin's own commands, each written for this thing with what it
+// adds (ws jira show RAM-123  its children and its labels). They're ws's
+// own words to whoever's reading, outside what the plugin says of the
+// thing, so each is held to what the protocol allows of one (a command
+// and plain words, a line on what it adds) though the kind was when it
+// was kept, and is one the plugin has now: ws sends nobody to a command
+// that isn't there.
+func thingMore(reg plugin.Registration, kept plugin.KeptRef, word, name string) []string {
+	if reg.Commands == nil || (protocol.Ref{Kind: kept.Kind, Prefixes: kept.Prefixes, More: kept.More}).Problem() != "" {
+		return nil
+	}
+	var out []string
+	for _, m := range kept.More {
+		if !slices.ContainsFunc(reg.Commands.Subcommands, func(c protocol.Subcommand) bool { return c.Name == m.Runs() }) {
+			continue
+		}
+		out = append(out, m.For(word, name)+"  "+strings.TrimSpace(m.Says))
+	}
+	return out
 }
 
 // thingKind is what a kind of thing is called: its title, or the
@@ -160,7 +183,8 @@ func thingView(ctx *ops.Workspace, r wsref.Ref, kept plugin.KeptRef, fields map[
 		v.more = append(v.more, fmt.Sprintf("ws show %s --full  everything the %s plugin has of it", r.ID, r.Plugin))
 	}
 	if reg, ok := plugin.ReadRegistration(ctx.WS().Root, r.Plugin); ok {
-		if word := reg.CommandName(r.Plugin); word != "" {
+		if word := reg.CommandName(r.Plugin); word != "" && plugin.ValidName(word) {
+			v.more = append(v.more, thingMore(reg, kept, word, r.ID)...)
 			v.more = append(v.more, fmt.Sprintf("ws %s --help  the %s plugin's own commands", word, r.Plugin))
 		}
 	}
