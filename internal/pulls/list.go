@@ -116,6 +116,13 @@ type PR struct {
 	Merge string `json:"merge,omitempty"`
 	// AutoMerge: it's set to merge by itself once it can.
 	AutoMerge bool `json:"autoMerge,omitempty"`
+	// Queue: its base branch has a merge queue, so merging it adds it to
+	// the queue, which merges it in its turn. Queued: it's in it now,
+	// QueuePlace in line (1 merges next; 0 where GitHub didn't say), and
+	// what ws offers of yours is taking it out.
+	Queue      bool `json:"queue,omitempty"`
+	Queued     bool `json:"queued,omitempty"`
+	QueuePlace int  `json:"queuePlace,omitempty"`
 }
 
 // Ref is how a PR is named: api#89.
@@ -346,6 +353,11 @@ func classify(gp github.PR, me string, asked bool) (state, words, how string, mi
 // classifyMine says where one of your own PRs stands.
 func classifyMine(gp github.PR) (state, words string) {
 	switch {
+	case gp.Queued:
+		// In its base's merge queue: it's waiting its turn, whatever
+		// GitHub says of it meanwhile (it can't say whether it merges
+		// cleanly, for as long as it's there).
+		return WaitingReview, "in the merge queue" + gp.Queue.Place()
 	case gp.ReviewDecision == "CHANGES_REQUESTED":
 		return Returned, "changes requested"
 	case gp.StatusRollup == "failure":
@@ -370,6 +382,15 @@ func classifyMine(gp github.PR) (state, words string) {
 		return ifMerges(gp, "needs no review")
 	}
 	return WaitingReview, "waiting for review"
+}
+
+// queuePlace is a pull request's place in its base's merge queue, 0
+// where it's in none or GitHub didn't say.
+func queuePlace(gp github.PR) int {
+	if !gp.Queued || gp.Queue == nil {
+		return 0
+	}
+	return gp.Queue.Position
 }
 
 // ifMerges is where one of yours that nothing else holds up stands: ready
@@ -499,6 +520,7 @@ func repoRows(me string, rp repoPRs, askedOf map[string]bool, local Local) []Row
 			Additions: gp.Additions, Deletions: gp.Deletions, Files: gp.ChangedFiles, Checks: gp.StatusRollup,
 			Decision: strings.ToLower(gp.ReviewDecision), Created: gp.CreatedAt, Updated: gp.UpdatedAt,
 			Merges: mergesOf(gp.Mergeable), AutoMerge: gp.AutoMergeRequest != nil,
+			Queue: gp.QueueEnabled, Queued: gp.Queued, QueuePlace: queuePlace(gp),
 		}
 		p.State, p.Words, p.Asked, p.Reviewed = classify(gp, me, askedOf[p.Ref()])
 		key := rp.repo + "/" + gp.HeadRefName
@@ -612,7 +634,8 @@ func prRow(p *PR) Row {
 // PR.Merge): what's in Waiting for review is waiting, but a draft.
 func mergeOffer(p *PR) string {
 	switch {
-	case !p.Mine:
+	case !p.Mine, p.Queued:
+		// One in its base's merge queue is merging already.
 		return ""
 	case p.State == Ready:
 		return "now"

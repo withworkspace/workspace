@@ -82,9 +82,12 @@ func parseMergeSettings(data []byte) (MergeSettings, error) {
 
 // MergeAsk is a pull request asked to merge: at the commit you saw
 // (Head: GitHub refuses it if the branch has moved since), by Method.
+// Queue: its base branch has a merge queue, which it's added to, and
+// whose method it merges by, not one asked for here.
 type MergeAsk struct {
 	Head   string
 	Method string
+	Queue  bool
 }
 
 // Merging is how a merge asked for stands: Status is pending (GitHub is
@@ -122,8 +125,20 @@ const mergeAsyncVersion = StacksAPIVersion
 // requests": asked of a stack's layer, it merges every open layer below
 // it too, so a stack merges whole when asked of its top. The older PUT
 // .../merge doesn't do stacks or merge queues. bypass_rules isn't sent:
-// ws never goes round a branch's rules.
+// ws never goes round a branch's rules. merge_method is "only supported
+// for direct merges" (the page doesn't say whether one sent for a queue
+// is refused or passed over), so it isn't sent where the base has one:
+// the queue merges by its own.
 func MergePR(org, repo string, number int, ask MergeAsk) (Merging, error) {
+	stdOut, stdErr, err := ghExec(mergeArgs(org, repo, number, ask)...)
+	if err != nil {
+		return Merging{}, fmt.Errorf("could not merge %s#%d: %s", repo, number, ghError(stdOut.Bytes(), stdErr.String(), err))
+	}
+	return parseMerging(stdOut.Bytes())
+}
+
+// mergeArgs is what gh is given to ask for the merge.
+func mergeArgs(org, repo string, number int, ask MergeAsk) []string {
 	args := []string{"api", "--method", "PUT",
 		fmt.Sprintf("repos/%s/pulls/%d/merge-async", repoSlug(org, repo), number),
 		"-H", "X-GitHub-Api-Version: " + mergeAsyncVersion,
@@ -131,14 +146,10 @@ func MergePR(org, repo string, number int, ask MergeAsk) (Merging, error) {
 	if ask.Head != "" {
 		args = append(args, "-f", "sha="+ask.Head)
 	}
-	if ask.Method != "" {
+	if ask.Method != "" && !ask.Queue {
 		args = append(args, "-f", "merge_method="+ask.Method)
 	}
-	stdOut, stdErr, err := ghExec(args...)
-	if err != nil {
-		return Merging{}, fmt.Errorf("could not merge %s#%d: %s", repo, number, ghError(stdOut.Bytes(), stdErr.String(), err))
-	}
-	return parseMerging(stdOut.Bytes())
+	return args
 }
 
 // MergeStatus asks again how a merge asked for (MergePR's ID) stands.
@@ -222,7 +233,11 @@ type AutoMerge struct {
 // enablePullRequestAutoMerge takes pullRequestId, mergeMethod (MERGE,
 // SQUASH, REBASE) and expectedHeadOid; disablePullRequestAutoMerge,
 // pullRequestId. The repo has to allow auto-merge, and GitHub refuses it
-// on a pull request that's ready already ("clean status").
+// on a pull request that's ready already ("clean status"). Where the
+// base has a merge queue, it's added to the queue once it's ready, "even
+// if Allow auto-merge is disabled for the repository"
+// (docs.github.com, Merging a pull request with a merge queue), and "any
+// input value for merge method is ignored".
 func SetAutoMerge(org, repo string, number int, on bool, ask MergeAsk) error {
 	id, err := prNodeID(org, repo, number)
 	if err != nil {
@@ -354,9 +369,11 @@ func (c FixtureClient) RepoMergeSettings(org, repo string) (MergeSettings, error
 // MergePR merges the fixture's pull request at once, as GitHub would
 // where there's no merge queue: refused when its head has moved, it's a
 // draft or it conflicts. A stack's layer merges every open layer below
-// it with it.
+// it with it. One whose base has a merge queue is added to it instead
+// (queue.go), as one in it already is said to be.
 func (c FixtureClient) MergePR(org, repo string, number int, ask MergeAsk) (Merging, error) {
 	at := c.now().UTC().Format(time.RFC3339)
+	queued := false
 	err := c.change(func(f *Fixture) error {
 		r := f.Repos[repo]
 		if r == nil {
@@ -374,6 +391,23 @@ func (c FixtureClient) MergePR(org, repo string, number int, ask MergeAsk) (Merg
 			return fmt.Errorf("pull request is still a draft")
 		case pr.Mergeable == "CONFLICTING":
 			return fmt.Errorf("pull request is not mergeable")
+		case pr.QueueEnabled:
+			// Its base has a merge queue: it's added to it, the open
+			// layers of its stack below it first, and merges no sooner.
+			queued = true
+			for si := range r.Stacks {
+				st := r.Stacks[si].PRs
+				top := slices.IndexFunc(st, func(p StackPR) bool { return p.Number == number })
+				for li := 0; li < top; li++ {
+					if j := slices.IndexFunc(r.PRs, func(p PR) bool { return p.Number == st[li].Number }); j >= 0 && !r.PRs[j].Queued {
+						fixtureEnqueue(r, j, at)
+					}
+				}
+			}
+			if !pr.Queued {
+				fixtureEnqueue(r, i, at)
+			}
+			return nil
 		case ask.Method != "" && !slices.Contains(fixtureMergeSettings(r).Methods, ask.Method):
 			return fmt.Errorf("%s merges are not allowed on this repository", ask.Method)
 		}
@@ -409,6 +443,9 @@ func (c FixtureClient) MergePR(org, repo string, number int, ask MergeAsk) (Merg
 	if err != nil {
 		return Merging{}, fmt.Errorf("could not merge %s#%d: %w", repo, number, err)
 	}
+	if queued {
+		return Merging{ID: fmt.Sprintf("fixture-%s-%d", repo, number), Status: MergeEnqueued}, nil
+	}
 	return Merging{ID: fmt.Sprintf("fixture-%s-%d", repo, number), Status: MergeMerged}, nil
 }
 
@@ -417,14 +454,18 @@ func (c FixtureClient) MergeStatus(org, repo string, number int, id string) (Mer
 	if err != nil {
 		return Merging{}, err
 	}
-	if pr.MergedAt != "" {
+	switch {
+	case pr.MergedAt != "":
 		return Merging{ID: id, Status: MergeMerged}, nil
+	case pr.Queued:
+		return Merging{ID: id, Status: MergeEnqueued}, nil
 	}
 	return Merging{ID: id, Status: MergePending}, nil
 }
 
 // SetAutoMerge sets or clears the fixture's pull request's auto-merge,
-// refused where the repo doesn't allow it.
+// refused where the repo doesn't allow it and its base has no merge
+// queue.
 func (c FixtureClient) SetAutoMerge(org, repo string, number int, on bool, ask MergeAsk) error {
 	at := c.now().UTC().Format(time.RFC3339)
 	return c.change(func(f *Fixture) error {
@@ -432,12 +473,12 @@ func (c FixtureClient) SetAutoMerge(org, repo string, number int, on bool, ask M
 		if r == nil {
 			return fmt.Errorf("no open PR #%d in %s/%s", number, org, repo)
 		}
-		if on && !fixtureMergeSettings(r).AutoMerge {
-			return fmt.Errorf("auto merge is not allowed for this repository")
-		}
 		for i := range r.PRs {
 			if r.PRs[i].Number != number {
 				continue
+			}
+			if on && !fixtureMergeSettings(r).AutoMerge && !r.PRs[i].QueueEnabled {
+				return fmt.Errorf("auto merge is not allowed for this repository")
 			}
 			if on && ask.Head != "" && r.PRs[i].HeadRefOid != "" && r.PRs[i].HeadRefOid != ask.Head {
 				return fmt.Errorf("head branch was modified")

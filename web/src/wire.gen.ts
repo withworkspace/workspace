@@ -2735,7 +2735,8 @@ export interface MergeRequest {
 // From web/api.go
 /**
  * MergeResult is what came of it: said, and GitHub's status (merged,
- * pending, enqueued; on or off for merging by itself).
+ * pending, enqueued; on or off for merging by itself; left, taken out of
+ * its base's merge queue).
  */
 export interface MergeResult {
     message: string;
@@ -4548,6 +4549,15 @@ export interface PullsPR {
      * AutoMerge: it's set to merge by itself once it can.
      */
     autoMerge?: boolean;
+    /**
+     * Queue: its base branch has a merge queue, so merging it adds it to
+     * the queue, which merges it in its turn. Queued: it's in it now,
+     * QueuePlace in line (1 merges next; 0 where GitHub didn't say), and
+     * what ws offers of yours is taking it out.
+     */
+    queue?: boolean;
+    queued?: boolean;
+    queuePlace?: number;
 }
 
 // From pulls/store.go

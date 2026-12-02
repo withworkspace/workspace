@@ -22,8 +22,12 @@ import (
 const (
 	MergeNow   = "now"   // merge it now: it's ready
 	MergeReady = "ready" // have it merge by itself once it can
-	MergeOff   = "off"   // stop it merging by itself
+	MergeOff   = "off"   // stop it merging by itself, or take it out of its merge queue
 )
+
+// MergeLeft is the status of a pull request taken out of its base
+// branch's merge queue (asked with MergeOff).
+const MergeLeft = "left"
 
 // MergeAsk is a pull request asked to merge: when, and at the commit you
 // saw it at (Head; "" for the one ws last showed). A branch pushed to
@@ -48,8 +52,12 @@ type Merged struct {
 	// Method is how it merges: squash, merge or rebase.
 	Method string
 	// Status is GitHub's: merged, pending (it's merging it), enqueued (in
-	// its base's merge queue); for MergeReady, on; for MergeOff, off.
+	// its base's merge queue); for MergeReady, on; for MergeOff, off, or
+	// left (MergeLeft: taken out of the queue).
 	Status string
+	// Queue: its base branch has a merge queue, which it's added to and
+	// merges it in its turn, by the queue's own method (Method is "").
+	Queue bool
 	// Stack is the stack it's the top of, which merges whole with it, and
 	// Below the layers under it that do.
 	Stack int
@@ -99,11 +107,21 @@ func (m Merged) String() string {
 			s = fmt.Sprintf("Merging %s.", m.what())
 		}
 	case github.MergeEnqueued:
-		s = fmt.Sprintf("%s added to the merge queue.", capitalFirst(m.what()))
+		s = fmt.Sprintf("Added %s to the merge queue.", m.what())
+		if len(m.branch) > 0 {
+			// Merged in the queue's time, not now: there's nothing of it
+			// here by then to delete its branch.
+			s += fmt.Sprintf(" Branch %s is not deleted once the queue merges it.", strings.Join(m.branch, ", "))
+		}
 	case "on":
 		s = fmt.Sprintf("Auto-merge on for %s, %s.", m.Ref(), how)
+		if m.Queue {
+			s = fmt.Sprintf("%s joins the merge queue once it is ready.", m.Ref())
+		}
 	case "off":
 		s = fmt.Sprintf("Auto-merge off for %s.", m.Ref())
+	case MergeLeft:
+		s = fmt.Sprintf("Removed %s from the merge queue.", m.Ref())
 	}
 	if m.Instead != "" {
 		s += fmt.Sprintf(" Repo does not allow %s merges (set in ws.toml), so its default was used.", m.Instead)
@@ -114,16 +132,12 @@ func (m Merged) String() string {
 	return s
 }
 
-func capitalFirst(s string) string {
-	if s == "" {
-		return s
-	}
-	return strings.ToUpper(s[:1]) + s[1:]
-}
-
 // MergePR merges a pull request of one of the workspace's repos, now or
 // once it can, or stops it merging by itself; a stack merges whole, from
-// its top, and never in part. It's yours alone, and never goes round the
+// its top, and never in part. Where its base branch has a merge queue,
+// merging it is adding it to the queue, which merges it in its turn by
+// its own method; one in the queue already isn't asked for again, and
+// stopping it takes it out. It's yours alone, and never goes round the
 // base branch's rules (an admin could): what isn't ready is refused, with
 // why. The method is the repo's, as GitHub allows it ([repos.x] merge
 // says which, where it allows more than one). A merge GitHub does in the
@@ -176,15 +190,27 @@ func (w *Workspace) MergePR(repo string, number int, ask MergeAsk, by Actor) (Me
 		return out, refused("closed", "%s is closed", ref)
 	}
 	if when == MergeOff {
-		if pr.AutoMergeRequest == nil {
+		switch {
+		case pr.Queued:
+			if err := gh.LeaveQueue(remote.Owner, remote.Name, number); err != nil {
+				return out, &Upstream{Err: err}
+			}
+			out.Status = MergeLeft
+		case pr.AutoMergeRequest != nil:
+			if err := gh.SetAutoMerge(remote.Owner, remote.Name, number, false, github.MergeAsk{}); err != nil {
+				return out, &Upstream{Err: err}
+			}
+			out.Status = "off"
+		case pr.QueueEnabled:
+			return out, refused("not-set", "%s is not in the merge queue, and does not have auto-merge on", ref)
+		default:
 			return out, refused("not-set", "%s does not have auto-merge on", ref)
 		}
-		if err := gh.SetAutoMerge(remote.Owner, remote.Name, number, false, github.MergeAsk{}); err != nil {
-			return out, &Upstream{Err: err}
-		}
-		out.Status = "off"
 		w.mergeAsked(repo)
 		return out, nil
+	}
+	if pr.Queued {
+		return out, queuedAlready(ref, pr.Queue)
 	}
 
 	kept, st := w.shownPR(repo, number)
@@ -217,6 +243,11 @@ func (w *Workspace) MergePR(repo string, number int, ask MergeAsk, by Actor) (Me
 		out.Instead = rc.Merge
 	}
 	out.delete = !settings.DeleteBranch
+	if pr.QueueEnabled {
+		// The queue's to merge, by its own method: none is asked for,
+		// whatever ws.toml says of the repo's.
+		out.Queue, out.Method, out.Instead = true, "", ""
+	}
 
 	if when == MergeReady && held != "" {
 		switch {
@@ -224,10 +255,12 @@ func (w *Workspace) MergePR(repo string, number int, ask MergeAsk, by Actor) (Me
 			return out, refused("not-waiting", "%s cannot auto-merge: %s, which waiting will not fix", ref, aboutIt(held, ref))
 		case out.Stack > 0:
 			return out, refused("stack-auto", "auto-merge is not available for stacks: merge once ready")
-		case !settings.AutoMerge:
+		case !settings.AutoMerge && !out.Queue:
+			// A branch with a merge queue takes one left to join it once
+			// it's ready, whatever the repo's setting.
 			return out, refused("no-auto-merge", "%s has auto-merge off in its GitHub settings", repo)
 		}
-		if err := gh.SetAutoMerge(remote.Owner, remote.Name, number, true, github.MergeAsk{Head: head, Method: out.Method}); err != nil {
+		if err := gh.SetAutoMerge(remote.Owner, remote.Name, number, true, github.MergeAsk{Head: head, Method: out.Method, Queue: out.Queue}); err != nil {
 			return out, &Upstream{Err: err}
 		}
 		out.Status = "on"
@@ -245,7 +278,7 @@ func (w *Workspace) MergePR(repo string, number int, ask MergeAsk, by Actor) (Me
 		return out, refused("stack-not-ready", "stack %d cannot merge yet: %s", out.Stack, stackHeld)
 	}
 	out.branch = w.mergedBranches(pr, st, &out)
-	m, err := gh.MergePR(remote.Owner, remote.Name, number, github.MergeAsk{Head: head, Method: out.Method})
+	m, err := gh.MergePR(remote.Owner, remote.Name, number, github.MergeAsk{Head: head, Method: out.Method, Queue: out.Queue})
 	if err != nil {
 		return out, &Upstream{Err: err}
 	}
@@ -318,10 +351,10 @@ func (w *Workspace) MergeMissionPR(slug, target, when string, by Actor) (Merged,
 		// what's seen of its pull requests is read again as it's known
 		// how it came out, not left as it was fetched before.
 		logFailed(w.Missions.SetMerging(slug, capsule, w.now().Add(followMergeFor+time.Minute)))
-		ask.settled = func(merged bool) {
-			if merged {
-				w.seeAgain(slug)
-			}
+		ask.settled = func(bool) {
+			// Merged, added to its base's merge queue or neither: as
+			// GitHub now has it.
+			w.seeAgain(slug)
 			logFailed(w.Missions.SetMerging(slug, capsule, time.Time{}))
 		}
 	}
@@ -331,6 +364,12 @@ func (w *Workspace) MergeMissionPR(slug, target, when string, by Actor) (Merged,
 	}
 	w.youActed(slug, by)
 	return out, nil
+}
+
+// queuedAlready refuses merging a pull request that's in its base's
+// merge queue: it's merging, in its turn.
+func queuedAlready(ref string, at *github.QueueEntry) error {
+	return refused("queued", "%s is in the merge queue already%s", ref, at.Place())
 }
 
 // stackMerges says what of a stack merges with its layer: none of it
@@ -610,6 +649,9 @@ func (w *Workspace) mergeAtStep(m *mission.Mission, capsule string, kept *github
 	if st.MergingPR(w.now()) != "" {
 		return out, true, refused("merging", "%s is being merged already", ref)
 	}
+	if kept.Queued {
+		return out, true, queuedAlready(ref, kept.Queue)
+	}
 	if kept.IsDraft {
 		return out, true, refused("draft", "%s is a draft: mark it ready for review first", ref)
 	}
@@ -643,8 +685,8 @@ func (w *Workspace) sendMerge(it outbox.Item) error {
 	out, err := w.MergePR(op.Repo, op.Number, MergeAsk{When: MergeNow, Head: op.Head, wait: true}, AsYou)
 	var r *Refused
 	switch {
-	case errors.As(err, &r) && r.Code == "merged":
-		return nil // merged already: what was asked for is so
+	case errors.As(err, &r) && (r.Code == "merged" || r.Code == "queued"):
+		return nil // merged already, or in the queue that will: what was asked for is so
 	case err != nil:
 		return err
 	case out.Status == github.MergeMerged, out.Status == github.MergeEnqueued:

@@ -79,9 +79,13 @@ func (st StageState) MergingPR(now time.Time) string {
 
 // PRStandOf is where a pull request that's open stands, as GitHub was
 // last seen to say: nothing known of it yet (asking), red, waiting on
-// its checks or a review (open), or ready to merge.
+// its checks, a review or its turn in its base's merge queue (open), or
+// ready to merge.
 func PRStandOf(p SeenPR) string {
 	switch {
+	case p.Queued:
+		// The queue's, whatever else is said of it meanwhile.
+		return PRStepOpen
 	case !p.Asked && p.Review == "" && p.Checks == "" && !p.Conflict && !p.Blocked:
 		// Opened by ws, and GitHub hasn't said how it stands since. Once
 		// it has, one with no review and no checks needs neither: ready.

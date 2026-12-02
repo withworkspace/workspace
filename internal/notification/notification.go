@@ -69,7 +69,8 @@ const (
 	PluginUpdate = "plugin.update"
 	WSUpgraded   = "ws.upgraded"
 	// MergeFailed is a merge asked of GitHub from ws that didn't go
-	// through, once it's said so.
+	// through, once it's said so, or a pull request of yours that its
+	// base's merge queue put out unmerged.
 	MergeFailed = "pr.merge_failed"
 )
 

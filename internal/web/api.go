@@ -1417,7 +1417,8 @@ type MergeRequest struct {
 }
 
 // MergeResult is what came of it: said, and GitHub's status (merged,
-// pending, enqueued; on or off for merging by itself).
+// pending, enqueued; on or off for merging by itself; left, taken out of
+// its base's merge queue).
 type MergeResult struct {
 	Message string `json:"message"`
 	Status  string `json:"status"`

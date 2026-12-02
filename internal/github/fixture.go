@@ -58,6 +58,9 @@ type FixtureRepo struct {
 	Merge *MergeSettings `json:"merge,omitempty"`
 	// Deleted are branches deleted, oldest first.
 	Deleted []string `json:"deleted,omitempty"`
+	// QueueLeft is how pull requests last left the merge queue, by number
+	// (queue.go).
+	QueueLeft map[string]QueueExit `json:"queueLeft,omitempty"`
 }
 
 // FixtureReview is a review that was posted.

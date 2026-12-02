@@ -27,6 +27,8 @@ type SeenPR struct {
 	Blocked bool `toml:"blocked,omitempty" json:"blocked,omitempty"`
 	// Unknown: GitHub is still working out whether it merges cleanly.
 	Unknown bool `toml:"unknown,omitempty" json:"unknown,omitempty"`
+	// Queued: it's in its base branch's merge queue.
+	Queued bool `toml:"queued,omitempty" json:"queued,omitempty"`
 	// Asked: GitHub has said how it stands since ws opened it. Until it
 	// has, no review and no checks is nothing known; once it has, it's a
 	// pull request that needs neither.
@@ -143,6 +145,8 @@ const (
 	PREventChangesAsked   = "changes-requested"
 	PREventApproved       = "approved"
 	PREventMarkedReady    = "ready"
+	PREventQueued         = "queued"   // it joined its base's merge queue
+	PREventUnqueued       = "unqueued" // it left it, still open
 	PREventSaid           = "said"
 	PREventOpened         = "opened"       // opened through ws
 	PREventMarkedReadyBy  = "marked-ready" // ws marked it ready, at its step
@@ -160,7 +164,8 @@ type PREvent struct {
 
 // PRChanges says what happened to a PR between two sightings, each in
 // words for the log, and whether someone has to act on it: checks gone
-// red, a conflict, a review asking for changes, a merge, closing it. A
+// red, a conflict, a review asking for changes, a merge, closing it,
+// joining its base's merge queue or leaving it unmerged. A
 // first sighting isn't a change; nor is anything about a PR that's merged
 // or closed but that.
 func PRChanges(ref string, prev *SeenPR, now SeenPR) []PREvent {
@@ -193,6 +198,14 @@ func PRChanges(ref string, prev *SeenPR, now SeenPR) []PREvent {
 	}
 	if prev.Draft && !now.Draft {
 		out = append(out, PREvent{PREventMarkedReady, ref + " marked ready for review", false})
+	}
+	if now.Queued && !prev.Queued {
+		out = append(out, PREvent{PREventQueued, ref + " joined the merge queue", false})
+	}
+	if prev.Queued && !now.Queued {
+		// Why is said to you where it's known (a notification): its own
+		// checks needn't have changed for the queue's to have failed.
+		out = append(out, PREvent{PREventUnqueued, ref + " left the merge queue without merging", false})
 	}
 	return out
 }
@@ -235,6 +248,9 @@ func (p SeenPR) String() string {
 	}
 	if p.Blocked {
 		s += ", blocked"
+	}
+	if p.Queued {
+		s += ", in the merge queue"
 	}
 	return s
 }

@@ -308,6 +308,13 @@ running, a review, its rules) merge by itself once it can (GitHub's
 auto-merge; the repo has to allow it); --off stops it. --head is the
 commit you looked at: a branch pushed to since isn't merged.
 
+Where its base branch has a merge queue, merging it adds it to the
+queue, which merges it in its turn, by the queue's own method: it's
+said to be queued, not merged, and its branch isn't deleted when the
+queue merges it. --when-ready has it join the queue once it can,
+whatever the repo's auto-merge setting. One in the queue isn't merged
+again, and --off takes it out.
+
 Yours alone: crew and the orchestrator are refused.`,
 		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {

@@ -180,7 +180,7 @@ func (w *Workspace) sighting(c CapsuleView, prev *mission.SeenPR) (mission.SeenP
 		now := mission.SeenPR{Number: c.PR.Number, Merged: c.PRS == mission.PRMerged, Draft: c.PR.IsDraft && c.PRS != mission.PRMerged,
 			Review: c.PR.ReviewDecision, Checks: c.PR.StatusRollup, Conflict: conflict,
 			Blocked: open && c.PR.MergeState == "BLOCKED",
-			Unknown: open && unknown, Asked: true}
+			Unknown: open && unknown, Queued: open && c.PR.Queued, Asked: true}
 		return now.WithHead(prev, c.PR.HeadRefOid, open, w.now()), true
 	}
 	gh := w.GitHub()

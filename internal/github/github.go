@@ -34,6 +34,12 @@ type PR struct {
 	// AutoMergeRequest is there while it's set to merge by itself once
 	// it's ready.
 	AutoMergeRequest *AutoMerge `json:"autoMergeRequest,omitempty"`
+	// QueueEnabled: its base branch has a merge queue, so merging it adds
+	// it to the queue, which merges it in its turn, by the queue's own
+	// method. Queued: it's in it now, at Queue's place (queue.go).
+	QueueEnabled bool        `json:"isMergeQueueEnabled,omitempty"`
+	Queued       bool        `json:"isInMergeQueue,omitempty"`
+	Queue        *QueueEntry `json:"mergeQueueEntry,omitempty"`
 
 	// What the Reviews page needs besides: OpenPRs fills these in, with a
 	// query of its own (reviews.go).
@@ -117,6 +123,7 @@ func PRsForRepo(org, repo string) ([]PR, error) {
 		pr.Author = extractAuthor(r)
 		prs = append(prs, pr)
 	}
+	withQueues(org, repo, prs)
 	return prs, nil
 }
 
@@ -194,6 +201,9 @@ func PRFromNumber(org, repo string, number int) (*PR, error) {
 	}
 	pr.StatusRollup = deriveStatus(json.RawMessage(raw))
 	pr.Author = extractAuthor(json.RawMessage(raw))
+	if pr.State == "OPEN" {
+		withQueue(org, repo, &pr)
+	}
 	return &pr, nil
 }
 

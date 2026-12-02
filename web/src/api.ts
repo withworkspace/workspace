@@ -1783,6 +1783,12 @@ export interface PR {
   // its stack.
   merge?: "now" | "ready";
   autoMerge?: boolean; // it's set to merge by itself once it can
+  // Its base branch has a merge queue: merging it adds it to the queue,
+  // which merges it in its turn. queued: it's in it now, queuePlace in
+  // line (1 merges next), and what's offered of yours is taking it out.
+  queue?: boolean;
+  queued?: boolean;
+  queuePlace?: number;
 }
 
 // Stack is a stack of pull requests: one row in the list and one review,

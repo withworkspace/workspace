@@ -502,7 +502,7 @@ export function PRReviewPage() {
           {declining ? "Removing…" : "Not mine"}
         </Button>
       ) : offer ? (
-        <PullRequestMerge offer={offer.offer} stack={!!offer.stack} busy={merging} onMerge={() => mergeIt(offer.offer === "now" ? "now" : "ready")} onStop={() => mergeIt("off")} />
+        <PullRequestMerge offer={offer.offer} queue={offer.queue} stack={!!offer.stack} busy={merging} onMerge={() => mergeIt(offer.offer === "now" ? "now" : "ready")} onStop={() => mergeIt("off")} />
       ) : undefined,
     opens: (
       <>
@@ -714,7 +714,8 @@ const withFinding = (q: string, f: AskedFinding) => `${q}\n\nIt's about what the
 
 // mergeOfferOf is what merging a pull request's page offers: a stack's
 // whole, from its top, once every layer's ready; else its own, if it's
-// yours on its own and ready, or only waiting, or left to merge by itself.
+// yours on its own and ready, or only waiting, or left to merge by itself,
+// or in its base's merge queue.
 function mergeOfferOf(d: PRDetail): MergeOffer | undefined {
   const st = d.stack;
   if (st) {
@@ -722,6 +723,6 @@ function mergeOfferOf(d: PRDetail): MergeOffer | undefined {
     return st.merges && top ? { offer: "now", head: top.head, stack: st.number, layers: st.layers.length, repo: top.repo, number: top.number } : undefined;
   }
   const pr = d.pr;
-  const offer = pr.autoMerge ? "on" : pr.merge;
-  return offer ? { offer, head: pr.head, repo: pr.repo, number: pr.number } : undefined;
+  const offer = pr.queued && pr.mine ? "queued" : pr.autoMerge ? "on" : pr.merge;
+  return offer ? { offer, queue: pr.queue, head: pr.head, repo: pr.repo, number: pr.number } : undefined;
 }
