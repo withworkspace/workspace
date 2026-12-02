@@ -173,7 +173,15 @@ func (w *Workspace) openPRIn(m *mission.Mission, st mission.StageState, capsule 
 	switch {
 	case err == nil && opened.Writing:
 		return fmt.Sprintf("step %d: writing %s's pull request; the step passes once it merges", st.N, capsule), ""
+	// Written already (ws's own words, the PR writer off) and opened
+	// behind the answer, in the daemon's job: there's no pull request to
+	// name yet.
+	case err == nil && opened.Opening:
+		return fmt.Sprintf("step %d: opening %s's pull request; the step passes once it merges", st.N, capsule), ""
 	case errors.As(err, &r) && r.Code == "pr-writing":
+		if wp, ok := m.WritingPR(capsule); ok && wp.Title != "" {
+			return fmt.Sprintf("step %d: already opening %s's pull request", st.N, capsule), ""
+		}
 		return fmt.Sprintf("step %d: already writing %s's pull request", st.N, capsule), ""
 	case err == nil:
 		return fmt.Sprintf("step %d: opened %s#%d from %s; the step passes once it merges", st.N, opened.Repo, opened.PR.Number, capsule), ""
