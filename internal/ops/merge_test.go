@@ -359,6 +359,40 @@ func TestMergeMissionPR_Own(t *testing.T) {
 	}
 }
 
+// A capsule's review offers to merge its pull request as its mission's
+// page does: once it's ready, but not a draft, nor one ws is already
+// having merged.
+func TestCapsuleMergeOffer(t *testing.T) {
+	w, _ := missionMergeFixture(t)
+	d, err := w.Mission("cache")
+	if err != nil {
+		t.Fatal(err)
+	}
+	c, now := d.Capsules[0], time.Now()
+	if got := c.MergeOffer(now); got != mission.OfferMerge {
+		t.Fatalf("frontend#5, ready, offers %q", got)
+	}
+	until := now.Add(time.Minute)
+	merging := c
+	merging.Merging = &until
+	if got := merging.MergeOffer(now); got != "" {
+		t.Errorf("being merged already, it offers %q", got)
+	}
+	if got := merging.MergeOffer(until.Add(time.Second)); got != mission.OfferMerge {
+		t.Errorf("once that's lapsed, it offers %q", got)
+	}
+	draft := *c.PR
+	draft.IsDraft = true
+	c.PR = &draft
+	if got := c.MergeOffer(now); got != "" {
+		t.Errorf("a draft offers %q", got)
+	}
+	c.PR = nil
+	if got := c.MergeOffer(now); got != "" {
+		t.Errorf("no pull request offers %q", got)
+	}
+}
+
 // A pull request that isn't the mission's isn't merged from its page.
 func TestMergeMissionPR_NotAttached(t *testing.T) {
 	w, gh := missionMergeFixture(t)

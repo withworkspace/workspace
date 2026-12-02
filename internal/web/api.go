@@ -915,6 +915,14 @@ type PR struct {
 	URL    string `json:"url"`
 	Merged bool   `json:"merged,omitempty"`
 	Checks string `json:"checks,omitempty"`
+	// Merge is what merging it offers you, open: now (nothing holds it),
+	// ready (only waiting holds it: it can be left to merge by itself) or
+	// on (it's been left to). Nothing while there's work to put right on
+	// it, or ws is having it merged already.
+	Merge PRMerge `json:"merge,omitempty"`
+	// Head is the commit it's at on GitHub, open: what merging it merges,
+	// which a capsule with commits of its own not pushed isn't at.
+	Head string `json:"head,omitempty"`
 }
 
 // CrewDetail is crew with how it went.

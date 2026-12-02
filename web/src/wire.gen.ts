@@ -3560,6 +3560,18 @@ export interface PR {
     url: string;
     merged?: boolean;
     checks?: string;
+    /**
+     * Merge is what merging it offers you, open: now (nothing holds it),
+     * ready (only waiting holds it: it can be left to merge by itself) or
+     * on (it's been left to). Nothing while there's work to put right on
+     * it, or ws is having it merged already.
+     */
+    merge?: PRMerge;
+    /**
+     * Head is the commit it's at on GitHub, open: what merging it merges,
+     * which a capsule with commits of its own not pushed isn't at.
+     */
+    head?: string;
 }
 
 // From web/reviews.go
@@ -3582,6 +3594,9 @@ export interface PRDetail extends PullsDetail {
      */
     unsent?: PullsUnsent[];
 }
+
+// From web/enums.go
+export type PRMerge = "now" | "on" | "ready";
 
 // From web/reviews.go
 /**
