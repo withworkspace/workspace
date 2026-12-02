@@ -186,7 +186,7 @@ func (s Snapshot) asLastSeen(path string, court Court) bool {
 			continue
 		}
 		seen.PRs = append(seen.PRs, PRFacts{Capsule: c.Repo + "/" + c.Name, Ref: fmt.Sprintf("%s#%d", c.Repo, p.Number), Merged: p.Merged,
-			Review: p.Review, Checks: p.Checks, Conflict: p.Conflict, Blocked: p.Blocked, MergeUnknown: p.Unknown,
+			Review: p.Review, Checks: p.Checks, Conflict: p.Conflict, Blocked: p.Blocked, MergeUnknown: p.Unknown, Unlisted: p.Unlisted,
 			Unasked: !p.Asked && p.Review == "" && p.Checks == "" && !p.Conflict && !p.Blocked})
 	}
 	for _, h := range seen.Headlines() {

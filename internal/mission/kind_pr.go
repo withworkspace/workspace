@@ -88,7 +88,7 @@ func PRStandOf(p SeenPR) string {
 		return PRStepAsking
 	case p.Checks == "failure", p.Review == "CHANGES_REQUESTED", p.Conflict:
 		return PRStepRed
-	case p.Checks == "pending", p.Review == "REVIEW_REQUIRED", p.Blocked, p.Unknown:
+	case p.Checks == "pending", p.Review == "REVIEW_REQUIRED", p.Blocked, p.Unknown, p.Unlisted && p.Checks == "":
 		return PRStepOpen
 	}
 	return PRStepReady

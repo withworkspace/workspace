@@ -272,6 +272,7 @@ func generated(t *testing.T, r *rand.Rand) (Snapshot, string) {
 			"conflicts":      {Number: 7, Asked: true, Conflict: true},
 			"blocked":        {Number: 7, Asked: true, Checks: "success", Blocked: true},
 			"merge unknown":  {Number: 7, Asked: true, Unknown: true},
+			"unlisted":       {Number: 7, Asked: true, Unlisted: true},
 			"a draft":        {Number: 7, Asked: true, Draft: true, Checks: "success"},
 			"closed":         {Number: 7, Asked: true, Closed: true},
 			"merged":         {Number: 7, Asked: true, Merged: true},
@@ -279,11 +280,11 @@ func generated(t *testing.T, r *rand.Rand) (Snapshot, string) {
 			"auto-merging":   {Number: 7, Asked: true, Checks: "pending", Review: "APPROVED"},
 			"moved on since": {Number: 7, Asked: true, Checks: "pending"},
 		}
-		how := pick("none", "opened", "needs nothing", "checks running", "checks failing", "changes asked", "in review", "approved", "conflicts", "blocked", "merge unknown",
+		how := pick("none", "opened", "needs nothing", "checks running", "checks failing", "changes asked", "in review", "approved", "conflicts", "blocked", "merge unknown", "unlisted",
 			"a draft", "closed", "merged", "merged since", "auto-merging", "moved on since")
 		if p := seen[how]; p != nil {
 			m.Capsules[0].SeenPR = p
-			f := PRFacts{Capsule: "api/fix", Ref: "api#7", Merged: p.Merged, Review: p.Review, Checks: p.Checks, Conflict: p.Conflict, Blocked: p.Blocked, MergeUnknown: p.Unknown, Unasked: !p.Asked}
+			f := PRFacts{Capsule: "api/fix", Ref: "api#7", Merged: p.Merged, Review: p.Review, Checks: p.Checks, Conflict: p.Conflict, Blocked: p.Blocked, MergeUnknown: p.Unknown, Unlisted: p.Unlisted, Unasked: !p.Asked}
 			switch how {
 			case "merged since":
 				f.Merged = true // GitHub says so, and ws hasn't taken it in

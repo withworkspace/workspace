@@ -169,7 +169,7 @@ func buildMissionViews(g capsuleGit, ws *workspace.Workspace, prs PRIndex, missi
 			} else if seen := c.SeenPR; seen != nil && seen.Number > 0 && !seen.Merged && !seen.Closed {
 				cv.LastSeen = &mission.PRFacts{
 					Capsule: c.Repo + "/" + c.Name, Ref: fmt.Sprintf("%s#%d", c.Repo, seen.Number),
-					Review: seen.Review, Checks: seen.Checks, Conflict: seen.Conflict, Blocked: seen.Blocked, MergeUnknown: seen.Unknown,
+					Review: seen.Review, Checks: seen.Checks, Conflict: seen.Conflict, Blocked: seen.Blocked, MergeUnknown: seen.Unknown, Unlisted: seen.Unlisted,
 					// Nothing seen of how it stands: it's only been opened.
 					Unasked: !seen.Asked && seen.Review == "" && seen.Checks == "" && !seen.Conflict && !seen.Blocked,
 				}
@@ -437,6 +437,7 @@ func MissionSnapshot(v MissionView, brief string, events []mission.Event, rr []r
 		if c.PRS == mission.PROpen {
 			f.Conflict, f.MergeUnknown = merges(c.PR, c.SeenPR)
 			f.Blocked = c.PR.MergeState == "BLOCKED"
+			f.Unlisted = c.PR.StatusRollup == "" && c.SeenPR.ChecksUnlisted(c.PR.Number, c.PR.HeadRefOid)
 			f.AutoMerge = c.PR.AutoMergeRequest != nil
 		}
 		s.PRs = append(s.PRs, f)
