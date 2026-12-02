@@ -33,9 +33,19 @@ func Watched(m *mission.Mission) bool {
 }
 
 // WaitsOnGitHub reports whether a mission is at an Open Pull Request step
-// that waits on GitHub now, as its step keeps it.
+// that waits on GitHub now, as its step keeps it, or has a pull request
+// whose checks GitHub may not have listed yet (SeenPR.Unlisted), which
+// only another look settles.
 func WaitsOnGitHub(m *mission.Mission) bool {
-	if !Watched(m) || m.ToBrief() || m.Plan == nil {
+	if !Watched(m) || m.ToBrief() {
+		return false
+	}
+	if slices.ContainsFunc(m.Capsules, func(c mission.Capsule) bool {
+		return c.SeenPR != nil && c.SeenPR.Unlisted && !c.SeenPR.Merged && !c.SeenPR.Closed
+	}) {
+		return true
+	}
+	if m.Plan == nil {
 		return false
 	}
 	states, _ := m.StageProgress("")
@@ -166,10 +176,12 @@ func seenOf(m *mission.Mission, capsule string) *mission.SeenPR {
 func (w *Workspace) sighting(c CapsuleView, prev *mission.SeenPR) (mission.SeenPR, bool) {
 	if c.PR != nil {
 		conflict, unknown := merges(c.PR, prev)
-		return mission.SeenPR{Number: c.PR.Number, Merged: c.PRS == mission.PRMerged, Draft: c.PR.IsDraft && c.PRS != mission.PRMerged,
+		open := c.PRS == mission.PROpen
+		now := mission.SeenPR{Number: c.PR.Number, Merged: c.PRS == mission.PRMerged, Draft: c.PR.IsDraft && c.PRS != mission.PRMerged,
 			Review: c.PR.ReviewDecision, Checks: c.PR.StatusRollup, Conflict: conflict,
-			Blocked: c.PRS == mission.PROpen && c.PR.MergeState == "BLOCKED",
-			Unknown: c.PRS == mission.PROpen && unknown, Asked: true}, true
+			Blocked: open && c.PR.MergeState == "BLOCKED",
+			Unknown: open && unknown, Asked: true}
+		return now.WithHead(prev, c.PR.HeadRefOid, open, w.now()), true
 	}
 	gh := w.GitHub()
 	if prev == nil || prev.Merged || prev.Closed || gh == nil {

@@ -382,6 +382,13 @@ type SettingUp struct {
 	Since    time.Time `toml:"since" json:"since"`
 }
 
+// goingAhead is whether a mission still to brief has had your go-ahead:
+// its brief's accepted, and ws is setting it up to start it. It's ws's
+// from there, not its briefing conversation's.
+func (m *Mission) goingAhead() bool {
+	return m.SettingUp != nil && m.SettingUp.Start
+}
+
 // WritingPR is the PR writer writing the pull request of one of a
 // mission's capsules, before ws opens it: what ws was asked to open, so
 // it's opened as asked once it's written, by whoever asked.
