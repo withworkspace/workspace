@@ -22,5 +22,6 @@ export const everywhereKeys = scope("everywhere", "Everywhere", {
   converse: { title: "Start a conversation beside the page", keys: "C", frame: true },
   beside: { title: "Open or close side panel", keys: "\\" },
   help: { title: "Keyboard shortcuts", keys: "?", frame: true },
+  name: { title: "Name something, where you're writing", keys: "@", fixed: true },
   back: { title: "Close, or go back", keys: "Escape", fixed: true },
 });

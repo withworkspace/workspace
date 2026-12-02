@@ -1,7 +1,9 @@
 import { lazy, type Ref, Suspense, useRef } from "react";
+import type { MentionHost } from "../editor/mention";
 import type { RefHost } from "../editor/refs";
 import type { Features } from "../editor/compose";
 import { useRefHost } from "../refs/useRefHost";
+import { useMention } from "../shell/Mention/useMention";
 import { cx } from "./cx";
 import css from "./RichTextArea.module.css";
 import { type SendKey, sent, useSendKey } from "./sendKey";
@@ -19,6 +21,10 @@ export interface RichTextAreaProps extends Features {
   // hover: true for what the web UI knows (refs/useRefHost.tsx), or a
   // host of the page's own (editor/refs.ts).
   refs?: boolean | RefHost;
+  // @ typed opens a list of what there is to name, to pick from
+  // (shell/Mention): picking writes the name. It's offered wherever the
+  // web UI's names are drawn (refs is true), unless this says not.
+  mention?: boolean;
   // The key that sends (ui/sendKey.ts), yours unless a story says, and
   // sending. With no onSend, Enter is only ever a new line.
   send?: SendKey;
@@ -79,19 +85,21 @@ export function RichTextArea(props: RichTextAreaProps) {
   const handoff = useRef<Handoff>({ focused: false });
   const hosting = useRefHost({ text: props.value, enabled: props.refs === true });
   const refs = props.refs === true ? hosting.host : props.refs || undefined;
+  const mentioning = useMention({ enabled: props.mention ?? props.refs === true });
   return (
     <>
-      <Suspense fallback={<Plain {...props} refs={undefined} handoff={handoff.current} />}>
-        <Inner {...props} refs={refs} handoff={handoff.current} />
+      <Suspense fallback={<Plain {...props} refs={undefined} mention={undefined} handoff={handoff.current} />}>
+        <Inner {...props} refs={refs} mention={mentioning.host} handoff={handoff.current} />
       </Suspense>
       {props.refs === true && hosting.card}
+      {mentioning.list}
     </>
   );
 }
 
 // InnerProps is what the editor's given: the refs' host, if there's one
-// yet, and what the box knew while it loaded.
-export type InnerProps = Omit<RichTextAreaProps, "refs"> & { refs?: RefHost; handoff: Handoff };
+// yet, the page's answer to an @, and what the box knew while it loaded.
+export type InnerProps = Omit<RichTextAreaProps, "refs" | "mention"> & { refs?: RefHost; mention?: MentionHost; handoff: Handoff };
 
 // Plain is the box while the editor loads: a textarea, its words as
 // they're typed (markdown, as the editor will read them).

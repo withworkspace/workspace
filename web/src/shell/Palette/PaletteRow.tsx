@@ -20,8 +20,10 @@ function fileOf(it: Item): string | undefined {
 // PaletteRow is one of what Find found (it), as the row it's drawn as: a
 // line a file says is a FindCodeRow, anything else a FindRow, with its
 // status or its icon as its mark. section is the group it's shown in.
-export function PaletteRow({ it, on, section, onOver, onPick }: { it: Item; on: boolean; section: GroupKey; onOver: () => void; onPick: (tab: boolean) => void }) {
-  const id = `pal-${it.id}`;
+// list says whose row it is, in its id, where it isn't Find's own (the
+// list a box opens on @).
+export function PaletteRow({ it, on, section, list = "pal", onOver, onPick }: { it: Item; on: boolean; section: GroupKey; list?: string; onOver: () => void; onPick: (tab: boolean) => void }) {
+  const id = `${list}-${it.id}`;
   if (it.code) return <FindCodeRow id={id} on={on} h={it.code} onOver={onOver} onPick={onPick} />;
   const file = fileOf(it);
   // Among other kinds, a row says what it is.
