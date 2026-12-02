@@ -80,3 +80,45 @@ func TestOpenPRBehind(t *testing.T) {
 		t.Errorf("still marked: %+v", m.WritingPRs)
 	}
 }
+
+// An Open Pull Request step's is opened behind the answer too, where ws
+// writes it itself (the PR writer's off): the step says it's opening, and
+// has no pull request to name yet. Reached again (the daemon restarted),
+// it says so again.
+func TestOpenPRBehind_AtAStepWithThePRWriterOff(t *testing.T) {
+	w := liftWorld(t)
+	w.opts.Outbox = &outbox.Queue{Root: w.Root()} // the daemon's
+	off := false
+	w.cur.cfg.PRWriter.Enabled = &off
+	w.opts.GitHub = &github.Stub{}
+	var jobs []string
+	w.opts.Jobs = JobsOf(func(j job.Job) { jobs = append(jobs, j.Kind+" "+j.Mission+"/"+j.ID) }, job.PR)
+	m, err := w.Missions.Create("Cache")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := w.Lift("api", "cache-work", "", CapsuleOptions{Mission: m.Slug, By: AsYou}); err != nil {
+		t.Fatal(err)
+	}
+	dir := filepath.Join(w.WS().RepoDir("api"), "cache-work")
+	os.WriteFile(filepath.Join(dir, "cache.go"), []byte("package main\n"), 0o644)
+	for _, args := range [][]string{{"add", "."}, {"-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "commit.gpgsign=false", "commit", "-q", "-m", "cache"}} {
+		if out, err := exec.Command("git", append([]string{"-C", dir}, args...)...).CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v\n%s", args, err, out)
+		}
+	}
+	st := mission.StageState{Stage: mission.Stage{N: 3, Step: &mission.Step{}}}
+
+	m, _ = w.Missions.Load(m.Slug)
+	said, ask := w.openPRIn(m, st, "api/cache-work", false)
+	if said != "step 3: opening api/cache-work's pull request; the step passes once it merges" || ask != "" {
+		t.Errorf("said %q, asked %q", said, ask)
+	}
+	if !slices.Equal(jobs, []string{"pr cache/api/cache-work"}) {
+		t.Errorf("jobs: %v", jobs)
+	}
+	m, _ = w.Missions.Load(m.Slug)
+	if said, ask := w.openPRIn(m, st, "api/cache-work", false); said != "step 3: already opening api/cache-work's pull request" || ask != "" {
+		t.Errorf("again: said %q, asked %q", said, ask)
+	}
+}

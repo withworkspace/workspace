@@ -110,6 +110,7 @@ func (s *Server) find(w http.ResponseWriter, r *http.Request) {
 		if g.Results == nil {
 			g.Results = []find.Result{}
 		}
+		s.findDocs(r, g.Results)
 		line(g)
 	}); err != nil {
 		return // dropped: nobody's reading
@@ -121,6 +122,33 @@ func (s *Server) find(w http.ResponseWriter, r *http.Request) {
 		line(g)
 	}
 	line(map[string]any{"done": true})
+}
+
+// findDocs says which of the files found are a space's documents, each
+// with its title there (Result.Doc): a document is found by its path as a
+// file is, and by what it says as a document, and it's the one thing.
+// Only a file on a default branch, as a whole: a capsule's is its own,
+// and lines of one are lines of a file. What can't be read is left as it
+// was found.
+func (s *Server) findDocs(r *http.Request, results []find.Result) {
+	if s.App == nil {
+		return
+	}
+	var at []space.At
+	for _, f := range results {
+		if f.Kind == find.KindFile && f.Worktree == find.Ground && f.Line == 0 {
+			at = append(at, space.At{Repo: f.Repo, Path: f.Path})
+		}
+	}
+	titles, err := s.App.DocTitles(r.Context(), at)
+	if err != nil || len(titles) == 0 {
+		return
+	}
+	for i, f := range results {
+		if f.Kind == find.KindFile && f.Worktree == find.Ground && f.Line == 0 {
+			results[i].Doc = titles[space.At{Repo: f.Repo, Path: f.Path}]
+		}
+	}
 }
 
 // wants is whether a kind is asked for: every kind is, when none's named.

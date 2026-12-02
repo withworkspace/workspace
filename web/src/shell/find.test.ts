@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { Plugin, Workspace } from "../api";
-import { actingOn, actsOn, askOptions, asks, build, type Found, type FoundGroup, foundItem, type Item, localItems, parseQuery, pluginActionItems, rank, rematch, withScope } from "./find";
+import { actingOn, actsOn, asDocument, askOptions, asks, build, type Found, type FoundGroup, foundItem, type Item, localItems, parseQuery, pluginActionItems, rank, rematch, withScope } from "./find";
 import { recentItems, visitAt, visitOf } from "./recent";
 
 const headline = (label: string, verb?: string) => ({
@@ -633,6 +633,50 @@ describe("a document found by what it says", () => {
     const it = foundItem({ kind: "document", ref: "cr-records:adr/0013-hooks.md", title: "ADR-0013: Hooks › Decision", hint: "most hooks are…", score: 9, anchor: "decision" });
     expect(it.group).toBe("documents");
     expect(it.to).toBe("/documents/cr-records/adr/0013-hooks.md#decision");
+  });
+});
+
+describe("a document found by its path", () => {
+  // As the server answers for "adr 0013": the file by its path, which it
+  // says is a document, and the document by what it says.
+  const byPath: Found = { kind: "file", ref: "cr-records/adr/0013-hooks.md", title: "cr-records/adr/0013-hooks.md", score: 62, repo: "cr-records", worktree: ".ground", path: "adr/0013-hooks.md", doc: "ADR-0013: Hooks" };
+  const bySaying: Found = { kind: "document", ref: "cr-records:adr/0013-hooks.md", title: "ADR-0013: Hooks › Decision", hint: "most hooks are…", score: 8, repo: "cr-records", worktree: ".ground", path: "adr/0013-hooks.md", anchor: "decision" };
+  const code = file("demo/hooks.go", { score: 30 });
+  const all = (found: FoundGroup[], scope: "all" | "files" = "all") => build({ q: "adr 0013", scope, local: [], found });
+
+  it("is the document, not its path among the files", () => {
+    const b = all([{ kind: "files", results: [byPath, code] }]);
+    expect(section(b, "best")?.items[0]).toMatchObject({ id: "document:cr-records:adr/0013-hooks.md", kind: "Document", title: "ADR-0013: Hooks", hint: "cr-records/adr/0013-hooks.md", to: "/documents/cr-records/adr/0013-hooks.md" });
+    expect(titles(section(b, "files")?.items ?? [])).toEqual(["demo/hooks.go"]);
+    expect(b.rows.filter((it) => it.title.includes("0013"))).toHaveLength(1);
+  });
+
+  it("is one row with the document found by what it says, whichever's answered first", () => {
+    for (const found of [
+      [{ kind: "files", results: [byPath] }, { kind: "documents", results: [bySaying] }],
+      [{ kind: "documents", results: [bySaying] }, { kind: "files", results: [byPath] }],
+    ] as FoundGroup[][]) {
+      const b = all(found);
+      expect(b.rows.map((it) => [it.id, it.title, it.score])).toEqual([["document:cr-records:adr/0013-hooks.md", "ADR-0013: Hooks", 62]]);
+    }
+  });
+
+  it("comes over a document that only says what's typed", () => {
+    const other: Found = { ...bySaying, ref: "cr-records:adr/0002-keys.md", title: "ADR-0002: Keys › Context", path: "adr/0002-keys.md", score: 9 };
+    const b = all([{ kind: "files", results: [byPath] }, { kind: "documents", results: [other, bySaying] }]);
+    expect(titles(b.rows)).toEqual(["ADR-0013: Hooks", "ADR-0002: Keys › Context"]);
+  });
+
+  it("is the document when what's typed names its file outright", () => {
+    const b = build({ q: "cr-records/adr/0013-hooks.md", scope: "all", local: [], found: [{ kind: "ref", results: [{ ...byPath, exact: true }] }] });
+    expect(b.rows.map((it) => it.kind)).toEqual(["Document"]);
+  });
+
+  it("is a file among files alone, and where lines of it are named", () => {
+    expect(titles(all([{ kind: "files", results: [byPath, code] }], "files").rows)).toEqual(["cr-records/adr/0013-hooks.md", "demo/hooks.go"]);
+    expect(asDocument({ ...byPath, line: 12 })).toBeUndefined();
+    expect(asDocument({ ...byPath, worktree: "fix-hooks" })).toBeUndefined();
+    expect(asDocument(code)).toBeUndefined();
   });
 });
 

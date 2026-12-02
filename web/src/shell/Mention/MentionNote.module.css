@@ -1,0 +1,9 @@
+/* What the @ list says with nothing in it (MentionNote.tsx): a quiet
+   line, where a row would be. */
+
+.note {
+  margin: 0;
+  padding: 8px 10px 6px;
+  color: var(--dim);
+  font-size: var(--text-sm);
+}

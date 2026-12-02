@@ -505,6 +505,9 @@ export interface Found {
   stack?: string;
   asks?: boolean;
   anchor?: string; // a document's: the section that says it best; said, where in the thing (a turn, a section)
+  // A file that's one of a space's documents: what it's called there
+  // (find.Result.Doc). Among everything, it's listed as the document.
+  doc?: string;
   // What ws records, found by what it says (web.SaidFound): where it's
   // read (a mission's slug, a pull request, none for the workspace's),
   // its kind and the kind of place it was found at, the two in words, its
@@ -677,6 +680,16 @@ export function foundItem(f: Found, spaces?: SpaceRef[]): Item {
     notes,
     card: ref,
   };
+}
+
+// asDocument is a file found by its path that's one of a space's
+// documents, as the document it is: called what it's called there, its
+// path after it. A document's found two ways, by its path as a file and by
+// what it says, and it's one thing: listed once, as the document. Not a
+// capsule's file, which is the capsule's, nor lines of one.
+export function asDocument(f: Found): Found | undefined {
+  if (f.kind !== "file" || !f.doc || f.line || (f.worktree || GROUND) !== GROUND || !f.repo || !f.path) return undefined;
+  return { kind: "document", ref: `${f.repo}:${f.path}`, title: f.doc, hint: `${f.repo}/${f.path}`, score: f.score, exact: f.exact, repo: f.repo, worktree: GROUND, path: f.path };
 }
 
 // saidKind is what a thing found by what it says is, in a word.
@@ -1182,20 +1195,32 @@ export function build(a: Assembly): Built {
       score: it.score + boost(it, a.q, a.memory, a.near),
     });
   let exact: Item | undefined;
+  // A file that's a space's document is the document, but where files
+  // alone are looked through: there it's its path, as the rest are.
+  const docOf = (f: Found) => (group === "files" ? undefined : asDocument(f));
   for (const g of a.found) {
     if (g.kind === "ref") {
-      if (g.results[0]) exact = foundItem(g.results[0], a.spaces);
+      if (g.results[0]) exact = foundItem(docOf(g.results[0]) ?? g.results[0], a.spaces);
       continue;
     }
-    const into = put(g.kind);
     for (const f of g.results) {
-      const it = foundItem(f, a.spaces);
+      const doc = docOf(f);
+      const into = put(doc ? "documents" : g.kind);
+      const it = foundItem(doc ?? f, a.spaces);
       // A plugin's thing has its kind's icon, as its card has.
       if (f.card?.kind === "thing" && a.known) it.icon = thingIcon(namedOf(f.card, a.known));
       // A mission's capsule is already here, from what the page holds.
       if (g.kind === "capsules" && into.items.some((x) => x.ref === it.ref)) continue;
-      into.items.push({ ...it, score: it.score + boost(it, a.q, a.memory, a.near) });
+      const scored = { ...it, score: it.score + boost(it, a.q, a.memory, a.near) };
+      // A document found both by its path and by what it says is one
+      // row, whichever's answered first: the document as a whole, as its
+      // name was typed, counting for as much as either did.
+      const same = it.group === "documents" ? into.items.findIndex((x) => x.id === it.id) : -1;
+      if (same < 0) into.items.push(scored);
+      else if (doc) into.items[same] = { ...scored, score: Math.max(scored.score, into.items[same].score) };
+      else into.items[same] = { ...into.items[same], score: Math.max(scored.score, into.items[same].score) };
     }
+    const into = put(g.kind);
     into.more += g.more ?? 0;
     if (g.problem) into.note = g.problem;
     else if (g.reading) into.note = `Reading ${g.reading} ${g.reading === 1 ? "capsule" : "capsules"}: results may be incomplete.`;

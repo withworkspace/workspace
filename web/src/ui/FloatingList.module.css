@@ -1,0 +1,25 @@
+/* A list to pick from, by where it's asked for (FloatingList.tsx): a
+   raised panel, as wide as a name and a little about it need, scrolled
+   where there's more than its height. Where it is, react-aria says. */
+
+@layer ui {
+  .panel {
+    --backdrop: var(--raised);
+    width: min(440px, calc(100vw - 24px));
+    border: 1px solid var(--line);
+    border-radius: var(--radius-lg);
+    background: var(--raised);
+    box-shadow: var(--shadow-lg);
+    color: var(--fg);
+    font-weight: 400;
+    text-align: left;
+    overflow: hidden;
+    animation: global(pop) var(--fast) var(--ease);
+  }
+
+  .list {
+    padding: 4px 6px 6px;
+    max-height: min(300px, 46vh);
+    overflow-y: auto;
+  }
+}
