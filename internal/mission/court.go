@@ -1418,9 +1418,9 @@ func MergeHeld(pr PRFacts) (held string, wait bool) {
 
 // What merging a pull request offers (MergeOffer).
 const (
-	OfferMerge      = "now"   // nothing holds it: it merges
-	OfferMergeReady = "ready" // only waiting holds it: it can be left to merge by itself
-	OfferMergeOn    = "on"    // it's been left to: that can be stopped
+	OfferMerge      = "now"    // nothing holds it: it merges
+	OfferMergeReady = "ready"  // only waiting holds it: it can be left to merge by itself
+	OfferMergeOn    = "on"     // it's been left to: that can be stopped
 	OfferQueued     = "queued" // it's in its base's merge queue: it can be taken out
 )
 
