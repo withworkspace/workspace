@@ -12,6 +12,7 @@ import { pasteMarkdown } from "./clipboard";
 import { setLink } from "./commands";
 import { composeKeys, composeRules, fit, placeholder, tidy } from "./compose";
 import { type Markdown, parseMarkdown, saveMarkdown } from "./markdown";
+import { mentionPlugin, mentionPress } from "./mention";
 import editorCss from "./MarkdownEditor.module.css";
 import { picturesIn, picturesPlugin, putPictures } from "./pictures";
 import { refreshRefs, refsPlugin } from "./refs";
@@ -53,6 +54,8 @@ export default function RichTextEditor(props: InnerProps) {
       }),
       // Always: a host can come after the box (once the workspace is read).
       refsPlugin(() => p.current.refs),
+      // Always, as refs are: what an @ asks for is the page's to answer.
+      mentionPlugin(() => p.current.mention),
       placeholder(() => p.current.placeholder ?? "", css.empty),
       ...(f.pictures ? [picturesPlugin()] : []),
     ];
@@ -92,11 +95,18 @@ export default function RichTextEditor(props: InnerProps) {
         event.preventDefault();
         return true;
       },
-      // The page's keys first, if it has any. Escape is the page's unless
-      // the box hears it: then it's handed the press, to keep from the page
-      // if it will.
-      handleKeyDown: (_view, e) => {
+      // The list an @ opened has its keys first, while it's open: ⏎ picks
+      // from it before it sends, and Escape closes it and nothing else
+      // (not the dialog the box is in). Then the page's keys, if it has
+      // any. Escape is the page's unless the box hears it: then it's
+      // handed the press, to keep from the page if it will.
+      handleKeyDown: (view, e) => {
         if (e.isComposing) return false;
+        if (mentionPress(view, e, p.current.mention)) {
+          e.preventDefault();
+          e.stopPropagation();
+          return true;
+        }
         if (p.current.onKeyDown?.(e)) {
           e.preventDefault();
           return true;

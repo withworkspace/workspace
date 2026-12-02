@@ -29,23 +29,22 @@ import {
   type CodeHit,
   codeRematch,
   codeStream,
-  findStream,
-  type FoundGroup,
   type GroupKey,
   groupTitle,
   type Item,
   localItems,
   ordered,
   parseQuery,
-  rematch,
   type Scope,
   scopePrefix,
   warmFind,
   withScope,
 } from "../find";
 import { pinNameOf } from "../pinNames";
+import { useAround } from "../useAround";
 import { useFocus } from "../useFocus";
-import { around, hereAt, hereItems, keptAround, type Near, nearIds, nearItems } from "../here";
+import { useFound } from "../useFound";
+import { hereAt, hereItems, nearIds, nearItems } from "../here";
 import type { Waiting } from "../notify";
 import { doToThing } from "../perform";
 import { doAction, useActions } from "../../automations/actions";
@@ -167,11 +166,6 @@ export function Palette({
   const [raw, setRaw] = useState(start ?? "");
   const [only, setOnly] = useState<GroupKey>(); // narrowed with ⇥ to a kind the page holds
   const [cursor, setCursor] = useState<string>(); // the id of the row the cursor's on
-  const [found, setFound] = useState<{
-    q: string;
-    groups: FoundGroup[];
-    done: boolean;
-  }>({ q: "", groups: [], done: true });
   // Code search's tag: the repo it's narrowed to (the page's, to start).
   const [tag, setTag] = useState(pageRepo);
   const [code, setCode] = useState<{ key: string; hits: CodeHit[]; end?: CodeEnd; done: boolean }>({ key: "", hits: [], done: true });
@@ -197,37 +191,9 @@ export function Palette({
   // Opening Find has the server read what's due, before the first letter.
   useEffect(warmFind, []);
 
-  // Ask the server for what the page doesn't hold. A new letter drops the
-  // last request.
+  // Ask the server for what the page doesn't hold (useFound.ts).
   const asked = asks(scope, only, q);
-  const kinds = asked?.kinds?.join(",");
-  const limit = asked?.limit;
-  useEffect(() => {
-    if (limit === undefined) {
-      setFound({ q, groups: [], done: true });
-      return;
-    }
-    const drop = new AbortController();
-    // Until it answers: what the last answer had that still matches.
-    setFound((was) => ({
-      q,
-      groups: q && was.q && q.startsWith(was.q) ? rematch(was.groups, q) : [],
-      done: false,
-    }));
-    const got: FoundGroup[] = [];
-    findStream(q, kinds?.split(","), limit, drop.signal, (g) => {
-      got.push(g);
-      setFound((was) => ({
-        q,
-        done: false,
-        groups: [...was.groups.filter((x) => x.kind !== g.kind), g],
-      }));
-    }).then(
-      () => !drop.signal.aborted && setFound({ q, groups: got, done: true }),
-      () => !drop.signal.aborted && setFound({ q, groups: got, done: true }),
-    );
-    return () => drop.abort();
-  }, [q, kinds, limit]);
+  const found = useFound(q, asked);
 
   // Code search: once typing pauses, streamed. A new letter (or the tag
   // cleared) drops the last request, and the server stops ripgrep.
@@ -279,23 +245,10 @@ export function Palette({
   const recent = useMemo(() => recentItems(memory.visits, local), [memory, local]);
 
   // What the page is of, what can be done to it, and what's one link from
-  // it: as last answered for it, at once, then as answered now.
+  // it: as last answered for it, at once, then as answered now
+  // (useAround.ts).
   const here = useMemo(() => hereAt(path, search, workspace, known, frameHere), [path, search, workspace, known, frameHere]);
-  const [near, setNear] = useState<Near[]>(() => (here ? keptAround(here) : []));
-  const hereKey = here && `${here.scope ?? ""}\n${here.ref}`;
-  useEffect(() => {
-    // A place in Settings has things to do there, and nothing linked.
-    if (!here || here.id.startsWith("settings:")) return;
-    const drop = new AbortController();
-    // At once as the records stand, then as they are once read again.
-    // What can't be asked is said by saying nothing.
-    around(here, false, drop.signal)
-      .then(setNear)
-      .then(() => around(here, true, drop.signal))
-      .then(setNear, () => undefined);
-    return () => drop.abort();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [hereKey]);
+  const near = useAround(here);
   // What your automations do to the thing the page is of is Here's too.
   const hereActs = useActions(here && !here.id.startsWith("settings:") ? here.ref : undefined);
   const doHere = useMemo(() => [...hereItems(here, workspace, known), ...automationActionItems(hereActs, here?.ref)], [here, workspace, known, hereActs]);

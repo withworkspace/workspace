@@ -8,6 +8,9 @@ import { PassesSection } from "../reviews/PassesSection";
 import { PassMarks } from "../reviews/PassMarks";
 import { useReviewPasses } from "../reviews/usePasses";
 import { useWorkspace } from "../workspace/store";
+import { useMissionDetail } from "../mission/useMissionDetail";
+import { CapsuleMerge } from "./CapsuleMerge";
+import { capsuleMergeOf } from "./capsuleMergeOffer";
 import { LandBar } from "./LandBar";
 import { ReviewSubmit } from "./ReviewSubmit";
 import { ReviewView } from "./ReviewView";
@@ -34,6 +37,11 @@ export function Review() {
   const mission = useWorkspace((w) => w.missions.find((m) => m.slug === slug));
   const current = mission?.capsules.find((c) => c.repo === repo && c.name === name);
   const defaultBranch = useWorkspace((w) => w.defaultBranch) || "main";
+  // Its pull request, once it has one, as GitHub last said: merged from
+  // here once it can be, as from its mission's page.
+  const { value: detail, reload } = useMissionDetail(slug);
+  const pr = detail?.capsules.find((c) => c.repo === repo && c.name === name)?.pr;
+  const merging = capsuleMergeOf(pr, current?.head);
   if (!mission || !current) {
     return (
       <div className="page">
@@ -107,6 +115,7 @@ export function Review() {
     movedWords: "Capsule has new commits",
     empty: "No committed changes yet.",
     browse: `/missions/${slug}/files/${repo}/${name}?only=changed`,
+    actions: pr && merging ? <CapsuleMerge slug={slug} pr={`${repo}#${pr.number}`} offer={merging} onAsked={reload} /> : undefined,
     // A repo with no pull requests: this is the only review there is, and
     // it lands from here.
     notices: <LandBar repo={repo} name={name} updated={`${mission.updated}:${current.head}`} back={`/missions/${slug}?tab=work`} />,

@@ -587,7 +587,10 @@ func MissionOf(a Missions, root, slug string) (*MissionDetail, error) {
 			cd.Dirty, cd.Ahead, cd.Behind, cd.Head, cd.Unread = st.Dirty, st.Ahead, st.Behind, st.Head, st.Unread
 		}
 		if c.PR != nil {
-			cd.PR = &PR{Number: c.PR.Number, Title: c.PR.Title, URL: c.PR.URL, Merged: c.PRS == mission.PRMerged, Checks: c.PR.StatusRollup}
+			cd.PR = &PR{Number: c.PR.Number, Title: c.PR.Title, URL: c.PR.URL, Merged: c.PRS == mission.PRMerged, Checks: c.PR.StatusRollup, Merge: PRMerge(c.MergeOffer(now))}
+			if c.PRS == mission.PROpen {
+				cd.PR.Head, cd.PR.Queue = c.PR.HeadRefOid, c.PR.QueueEnabled
+			}
 		}
 		cd.Direct, cd.ToLand = c.Direct, c.Ahead
 		if c.Landed != nil {

@@ -173,6 +173,20 @@ type DocQuery struct {
 	Limit       int
 }
 
+// DocTitles is the title of each of these files that's one of a space's
+// documents, as the records have it: what Find calls a file that's a
+// document. A file that isn't one has none.
+func (w *Workspace) DocTitles(ctx context.Context, at []space.At) (map[space.At]string, error) {
+	if len(at) == 0 || len(w.WS().Spaces()) == 0 {
+		return nil, nil
+	}
+	db, err := w.Records()
+	if err != nil {
+		return nil, err
+	}
+	return space.Titles(ctx, db, at)
+}
+
 // SearchDocuments is the documents of the workspace's spaces that best
 // match, as the records have them (not read again: a page that lists the
 // spaces does that), and how many more matched.

@@ -258,8 +258,8 @@ isn't the daemon's child, so restarting ws leaves it running.`,
 				if len(ask.Args) == 0 {
 					ask.Args = nil
 				}
-				if fresh && !recipe.Cached() {
-					return fmt.Errorf("--fresh runs a cached task when a pass is kept: %s names no inputs, so it's always run", args[0])
+				if fresh && !recipe.IsTask() {
+					return fmt.Errorf("--fresh runs a task with nothing reused: %s is a service, which is always run", args[0])
 				}
 				if recipe.Where == "silo" {
 					silo := w.WS().SiloWorktree(here.repo)
@@ -435,7 +435,7 @@ isn't the daemon's child, so restarting ws leaves it running.`,
 	cmd.Flags().DurationVar(&wait, "wait", time.Minute, "how long to wait for it, and each run it needs, to be up (0: don't); for a task, how long to wait for it to end (unsaid: until it does)")
 	cmd.Flags().DurationVar(&timeout, "timeout", runs.TaskTimeout, "for a task: how long it may take before it's stopped (10m, 1h30m), over its recipe's timeout")
 	cmd.Flags().BoolVar(&task, "task", false, "the command ends by itself (tests, lint, a build): no port, and what it came to is kept")
-	cmd.Flags().BoolVar(&fresh, "fresh", false, "run a cached task even where a pass with the same inputs is kept, and keep this one in its place")
+	cmd.Flags().BoolVar(&fresh, "fresh", false, "run a task with nothing reused: a cached task even where a pass with the same inputs is kept (this one is kept in its place), and every unit of it (ws unit)")
 	cmd.Flags().BoolVar(&asURL, "url", false, "print only its link, once it's up, for a script (API=$(ws run --url api)); the rest goes to stderr")
 	cmd.Flags().BoolVar(&asJSON, "json", false, "print only the run, as JSON (as ws run ls --json says one), once it's up; the rest goes to stderr")
 	cmd.Flags().StringArrayVar(&withs, "with", nil, "what meets one of the recipe's needs, in place of the nearest: <need>=<capsule>, ground, silo, or an address (https://…)")
@@ -493,6 +493,9 @@ func followTask(store runs.Store, run runs.Run, limit time.Duration) error {
 	}
 	if files := reportsKept(e.run); len(files) > 0 {
 		fmt.Fprintf(os.Stderr, "Kept with it: %s.\n", strings.Join(files, ", "))
+	}
+	if said := unitsSaid(e.run); said != "" {
+		fmt.Fprintf(os.Stderr, "%s.\n", said)
 	}
 	for _, line := range cacheSaid(e.run) {
 		fmt.Fprintln(os.Stderr, line)
@@ -1006,6 +1009,9 @@ type runJSON struct {
 	Undeclared []string     `json:"undeclared,omitempty"`
 	// After are the runs of the tasks it was run after, by their numbers.
 	After []string `json:"after,omitempty"`
+	// Units is what its units came to, where the tool it ran asked about
+	// them (ws unit): how many, how many of those were reused, how many kept.
+	Units *runs.UnitCount `json:"units,omitempty"`
 	// Args are what a task's recipe was asked for with after --: Command
 	// has them at its end, quoted.
 	Args    []string   `json:"args,omitempty"`
@@ -1049,6 +1055,7 @@ func runJSONOf(root string, r runs.Run, now time.Time) runJSON {
 		j.Type, j.Ref, j.N, j.Link, j.Local = string(runs.Task), r.NRef(), r.N, "", ""
 		j.Result, j.Took, j.Commit, j.Dirty, j.Why = r.Result(), r.Took().Round(time.Millisecond).Seconds(), r.Commit, r.Dirty, r.Why
 		j.Reused, j.Kept, j.KeepFailed, j.Undeclared, j.After = r.Reused, r.Kept, r.KeepFailed, r.Undeclared, r.AfterRan
+		j.Units = r.Units
 		for _, rp := range r.Reports {
 			files := r.ReportFiles(rp.Name)
 			if files == nil {
@@ -1152,6 +1159,9 @@ task, while it's kept.`,
 				fmt.Fprintf(out, "reused   %s\n", strings.TrimPrefix(ops.ReusedSaid(r), "reused "))
 			}
 			fmt.Fprintf(out, "command  %s\nlog      %s\n", r.Command, r.LogPath())
+			if said := unitsSaid(r); said != "" {
+				fmt.Fprintf(out, "units    %s\n", said)
+			}
 			if r.Key != "" {
 				fmt.Fprintf(out, "outputs  %s\n", strings.Join(r.Outputs, " "))
 				if len(r.Byproducts) > 0 {

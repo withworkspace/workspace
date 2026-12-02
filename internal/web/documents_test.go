@@ -2,6 +2,7 @@ package web
 
 import (
 	"encoding/json"
+	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -10,6 +11,7 @@ import (
 
 	"github.com/withworkspace/workspace/internal/config"
 	"github.com/withworkspace/workspace/internal/doc"
+	"github.com/withworkspace/workspace/internal/find"
 	gitpkg "github.com/withworkspace/workspace/internal/git"
 	"github.com/withworkspace/workspace/internal/ops"
 	pages "github.com/withworkspace/workspace/internal/page"
@@ -89,6 +91,21 @@ func TestDocuments_SpacesAndTheirDocuments(t *testing.T) {
 	json.NewDecoder(res.Body).Decode(&cites)
 	if res.StatusCode != 200 || len(cites.CitedBy) != 1 || cites.CitedBy[0].Path != "README.md" || cites.CitedBy[0].Title != "Records" || len(cites.Cites) != 0 {
 		t.Fatalf("cites: %d %+v", res.StatusCode, cites)
+	}
+
+	// Find, finding the ADR by its path, says it's a document, and what
+	// it's called: it's listed as the document, not as a file again. Lines
+	// of it are a file's.
+	s.Find = &find.Index{RepoAt: func(_, name string) (string, bool) { return name, true }, Worktrees: func() ([]find.Worktree, error) {
+		return []find.Worktree{{Repo: "records", Name: find.Ground, Dir: ground}}, nil
+	}}
+	groups, _, _ := findLines(t, s, url.Values{"q": {"0001-cache"}, "kinds": {"files"}})
+	if fs := groups[find.KindFiles].Results; len(fs) != 1 || fs[0].Ref != "records/adr/0001-cache.md" || fs[0].Doc != "Cache tokens per tenant" {
+		t.Errorf("the ADR, found as a file: %+v", fs)
+	}
+	groups, _, _ = findLines(t, s, url.Values{"q": {"records/adr/0001-cache.md:1"}, "kinds": {"ref"}})
+	if fs := groups[find.KindRef].Results; len(fs) != 1 || fs[0].Line != 1 || fs[0].Doc != "" {
+		t.Errorf("a line of the ADR: %+v", fs)
 	}
 
 	// Files says which repos have their home in Documents.

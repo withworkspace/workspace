@@ -1,0 +1,22 @@
+[project]
+name = "units-example"
+version = "0"
+description = "A small suite for trying ws units with pytest: pure tests, tests on a database cloned from a template, and tests that read a data file."
+requires-python = ">=3.12"
+dependencies = ["pytest>=8", "pytest-xdist"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["."]
+
+# What running the tests can't find. The template database is built by
+# another process (app.migrate, as a migration CLI would be), so the
+# migrations it reads are said here, for the tests that use the fixture db;
+# and those tests may be kept though they open a connection, as each gets a
+# database of its own, cloned from that template.
+[tool.ws-units]
+env = ["APP_REGION"]
+
+[tool.ws-units.fixtures.db]
+inputs = ["migrations/**"]
+connects = true

@@ -34,6 +34,11 @@ type Result struct {
 	// Anchor is where in a document it's found: the heading of the
 	// section that says it best ("" for its top).
 	Anchor string `json:"anchor,omitempty"`
+	// Doc is a file's title as a document, where it's one of a space's
+	// (a records repo's ADR): what it's called there. Find lists it as
+	// the document, not as its path again. Whoever answers with the files
+	// says so (internal/web): the index knows files, not spaces.
+	Doc string `json:"doc,omitempty"`
 
 	// A file or a folder: its repo, its worktree (".ground", or a
 	// capsule), and its path there; the lines asked for; for a capsule's

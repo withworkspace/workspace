@@ -875,6 +875,35 @@ func TestMergeHeld(t *testing.T) {
 	}
 }
 
+// What merging a pull request offers follows what holds it: merged now
+// once nothing does, left to merge by itself (or that stopped) while it's
+// only waiting, and nothing while there's work on it or GitHub hasn't
+// been asked.
+func TestMergeOffer(t *testing.T) {
+	for _, c := range []struct {
+		name string
+		pr   PRFacts
+		want string
+	}{
+		{"approved and green", PRFacts{Ref: "api#1", Review: "APPROVED", Checks: "success"}, OfferMerge},
+		{"ready, and left to merge by itself", PRFacts{Ref: "api#1", Review: "APPROVED", Checks: "success", AutoMerge: true}, OfferMerge},
+		{"checks running", PRFacts{Ref: "api#1", Review: "APPROVED", Checks: "pending"}, OfferMergeReady},
+		{"checks running, left to merge by itself", PRFacts{Ref: "api#1", Review: "APPROVED", Checks: "pending", AutoMerge: true}, OfferMergeOn},
+		{"waiting for review", PRFacts{Ref: "api#1", Review: "REVIEW_REQUIRED", Checks: "success"}, OfferMergeReady},
+		{"checks not listed yet", PRFacts{Ref: "api#1", Unlisted: true}, OfferMergeReady},
+		{"only just opened, GitHub not asked", PRFacts{Ref: "api#1", Unasked: true}, ""},
+		{"conflicts", PRFacts{Ref: "api#1", Review: "APPROVED", Conflict: true}, ""},
+		{"checks failing", PRFacts{Ref: "api#1", Checks: "failure"}, ""},
+		{"changes asked for", PRFacts{Ref: "api#1", Review: "CHANGES_REQUESTED"}, ""},
+		{"ready, for a branch with a merge queue", PRFacts{Ref: "api#1", Review: "APPROVED", Checks: "success", Queue: true}, OfferMerge},
+		{"in its base's merge queue", PRFacts{Ref: "api#1", Review: "APPROVED", Checks: "success", MergeUnknown: true, Queue: true, Queued: true}, OfferQueued},
+	} {
+		if got := MergeOffer(c.pr); got != c.want {
+			t.Errorf("%s: offers %q, want %q", c.name, got, c.want)
+		}
+	}
+}
+
 // The card of a pull request ready to merge merges it, here; one only
 // waiting offers to merge by itself once it can, or to stop.
 func TestMergeCards(t *testing.T) {

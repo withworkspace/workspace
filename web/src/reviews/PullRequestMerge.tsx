@@ -16,6 +16,9 @@ type Props = {
   stack?: boolean;
   // It's being asked: the button waits.
   busy?: boolean;
+  // Why it can't be merged from here, though it could be: said when it's
+  // pointed at or pressed.
+  unavailable?: string;
   // Accented: the one thing the place it's in asks of you.
   primary?: boolean;
   className?: string;
@@ -29,7 +32,7 @@ type Props = {
 // itself once it can; and left to, it says so, with the way to stop it.
 // Where its base has a merge queue, merging it is adding it to the queue,
 // and one that's in it says so, with the way out.
-export function PullRequestMerge({ offer, queue, stack, busy, primary, className, onMerge, onStop }: Props) {
+export function PullRequestMerge({ offer, queue, stack, busy, unavailable, primary, className, onMerge, onStop }: Props) {
   const what = stack ? "stack" : "";
   if (offer === "queued") {
     return (
@@ -69,6 +72,7 @@ export function PullRequestMerge({ offer, queue, stack, busy, primary, className
         variant={primary && !ready ? "primary" : undefined}
         size="small"
         disabled={busy}
+        unavailable={unavailable}
         onClick={onMerge}
         title={title}
       >

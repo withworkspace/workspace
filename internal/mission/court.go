@@ -1416,6 +1416,35 @@ func MergeHeld(pr PRFacts) (held string, wait bool) {
 	return mergeWait(h)
 }
 
+// What merging a pull request offers (MergeOffer).
+const (
+	OfferMerge      = "now"   // nothing holds it: it merges
+	OfferMergeReady = "ready" // only waiting holds it: it can be left to merge by itself
+	OfferMergeOn    = "on"    // it's been left to: that can be stopped
+	OfferQueued     = "queued" // it's in its base's merge queue: it can be taken out
+)
+
+// MergeOffer is what merging an open pull request offers you, by the rule
+// its headline is said by: to merge it now, once nothing holds it; to
+// leave it to merge by itself, while what holds it is only to be waited
+// for; to stop that, once it's been left to; to take it out of its base's
+// merge queue, while it's in it; and nothing ("") while there's work to
+// put right on it, or ws hasn't asked GitHub how it stands.
+func MergeOffer(pr PRFacts) string {
+	if pr.Queued && !pr.Unasked {
+		return OfferQueued
+	}
+	switch held, wait := MergeHeld(pr); {
+	case held == "":
+		return OfferMerge
+	case !wait || pr.Unasked:
+		return ""
+	case pr.AutoMerge:
+		return OfferMergeOn
+	}
+	return OfferMergeReady
+}
+
 func mergeWait(h Headline) (held string, wait bool) {
 	switch h.Kind {
 	case KindMerge:
