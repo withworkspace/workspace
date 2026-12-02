@@ -28,6 +28,7 @@ type Documents interface {
 	FetchSpace(ctx context.Context, repo string) (ops.SpaceFresh, error)
 	PullSpace(ctx context.Context, repo string) (ops.SpaceFresh, error)
 	SearchDocuments(ctx context.Context, q ops.DocQuery) ([]ops.DocHit, int, error)
+	DocTitles(ctx context.Context, at []space.At) (map[space.At]string, error)
 	// What ws records, by what it says (Find's said group).
 	Find(ctx context.Context, q ops.FindQuery) ([]ops.Found, int, error)
 	// What's one link from a thing in the graph (Find's before anything's typed).

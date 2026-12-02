@@ -10,6 +10,7 @@ package space
 import (
 	"bufio"
 	"context"
+	"database/sql"
 	"errors"
 	"fmt"
 	"io"
@@ -538,6 +539,32 @@ func Docs(ctx context.Context, db *store.DB, repo string) ([]Doc, error) {
 			out = append(out, d)
 		}
 		return rows.Err()
+	})
+	return out, err
+}
+
+// At is where a document is: its repo, and its path there.
+type At struct{ Repo, Path string }
+
+// Titles is the title of each of these files that's a space's document,
+// as it was last read: a file that isn't one has none.
+func Titles(ctx context.Context, db *store.DB, at []At) (map[At]string, error) {
+	out := map[At]string{}
+	if len(at) == 0 {
+		return out, nil
+	}
+	err := db.Read(ctx, func(tx *store.Tx) error {
+		for _, a := range at {
+			var title string
+			switch err := tx.QueryRow(`SELECT title FROM docs WHERE repo = ? AND path = ?`, a.Repo, a.Path).Scan(&title); {
+			case errors.Is(err, sql.ErrNoRows):
+			case err != nil:
+				return err
+			default:
+				out[a] = title
+			}
+		}
+		return nil
 	})
 	return out, err
 }

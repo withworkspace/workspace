@@ -801,7 +801,7 @@ Most settings are the ones in `ws.local.toml`. Each row says what the setting is
 **Find** (`⌘K`, or *Find…* in the sidebar) gets you to anything by what you remember of it.
 - **Type a few letters** of a mission, a page, a conversation, a pull request's title or a file's path. Results come in groups, the best of any kind first, with a card for the one the cursor's on beside them.
 - **A name or an address goes straight there:** `demo/main.go:12-20`, `demo#12`, a path on disk, or a link copied from GitHub to a file or a pull request.
-- **A file is listed once,** from the default branch, saying which capsules have changed it. What only a capsule has is listed as the capsule's (`demo/token-cache:internal/store.go`). `:12` after a path goes to the line.
+- **A file is listed once,** from the default branch, saying which capsules have changed it. What only a capsule has is listed as the capsule's (`demo/token-cache:internal/store.go`). `:12` after a path goes to the line. A file that's one of a space's documents is listed as the document, by its title, whether it's found by its path or by what it says: once, not as a file as well. Where files alone are looked through (`/`), it's its path.
 - **A pull request** is found by its number (`12`, `#12`), its title, its branch or who it's by (`@sam`), from what the Reviews page last read. Find doesn't ask GitHub, so open Reviews once first.
 - **A first character narrows:** `#` pull requests, `/` files (`⌘P` opens Find this way), `>` things to do. `⇥` narrows to the group the cursor's in, and again goes back.
 - **`⏎` goes, `⌘⏎` in a new tab, `⌘C` copies the name** of what the cursor's on.

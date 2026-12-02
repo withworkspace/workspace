@@ -94,6 +94,12 @@ describe("what's offered", () => {
     expect(groups(b).at(-1)).toBe("files");
   });
 
+  it("offers a document found by its path as the document", () => {
+    const asFile = file("docs/token-design.md", { repo: "records", ref: "records/docs/token-design.md", title: "records/docs/token-design.md", score: 200, doc: "Token design" });
+    const b = mentions({ q: "token design", local: [], found: [{ kind: "files", results: [asFile] }, { kind: "documents", results: [doc] }], known });
+    expect(b.rows.map((it) => [it.kind, it.title, mentionName(it)])).toEqual([["Document", "Token design", "records/docs/token-design.md"]]);
+  });
+
   it("offers a document found by what it says once, not again as its file", () => {
     const b = mentions({ q: "token", local, found: [{ kind: "documents", results: [doc] }, { kind: "files", results: [file("docs/token-design.md", { repo: "records", ref: "records/docs/token-design.md", title: "records/docs/token-design.md" }), file("internal/token.go")] }], known });
     expect(b.rows.map(mentionName).filter((n) => n === "records/docs/token-design.md")).toHaveLength(1);
