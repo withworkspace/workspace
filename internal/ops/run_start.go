@@ -321,6 +321,7 @@ func (w *Workspace) startRun(a RunAsk, above []string) (RunUp, error) {
 		st.Type = runs.Task
 		st.Commit, st.Dirty = standsAt(a.Dir)
 		st.Reports = reportsOf(rc)
+		st.Fresh = a.Fresh
 		if cache.key != "" {
 			st.Key, st.Outputs, st.Byproducts, st.Keep = cache.key, cache.outputs, cache.byproducts, keepWith()
 		}

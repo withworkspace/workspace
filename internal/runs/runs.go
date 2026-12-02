@@ -233,6 +233,9 @@ type Record struct {
 	// After are the tasks it's run after, each run first (or reused) by
 	// its wrapper, before its command.
 	After []After `json:"after,omitempty"`
+	// Fresh is a task asked for fresh: nothing of it is reused, its units
+	// (UnitAsk) no more than the task itself.
+	Fresh bool `json:"fresh,omitempty"`
 }
 
 // After is a task a task is run after: its recipe, its key where it's
@@ -347,6 +350,9 @@ type Run struct {
 	// AfterRan are the runs of its After it ran after, by their numbers,
 	// once its wrapper has run them.
 	AfterRan []string
+	// Units is what its units came to, where the tool it ran asked ws
+	// about them (LookUpUnits): nil where it didn't.
+	Units *UnitCount
 }
 
 // Passed is whether a task ended by itself with status 0.
@@ -711,6 +717,9 @@ func load(dir string, procs Procs) (Run, error) {
 	}
 	if len(r.After) > 0 {
 		r.AfterRan = afterRanOf(dir)
+	}
+	if r.IsTask() {
+		r.Units = unitsOf(dir)
 	}
 	if r.State != Running {
 		if b, err := os.ReadFile(filepath.Join(dir, stoppedFile)); err == nil {

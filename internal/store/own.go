@@ -63,6 +63,9 @@ func Own(root string) (*DB, error) {
 	if err := os.MkdirAll(filepath.Join(root, ".ws"), 0o755); err != nil {
 		return nil, err
 	}
+	if err := cacheDir(root); err != nil {
+		return nil, err
+	}
 	lock, err := takeLock(root)
 	if err != nil {
 		return nil, err
@@ -74,16 +77,20 @@ func Own(root string) (*DB, error) {
 	}
 	// One connection writes, taking SQLite's write lock as it begins, so
 	// what a transaction read can't change under it.
-	if o.writer, err = sql.Open("sqlite", Path(root)+"?_pragma=journal_mode(WAL)&_pragma=synchronous(NORMAL)&_pragma=busy_timeout(5000)&_pragma=foreign_keys(1)&_txlock=immediate"); err != nil {
+	if o.writer, err = sql.Open(ownDriver, Path(root)+"?_pragma=journal_mode(WAL)&_pragma=synchronous(NORMAL)&_pragma=busy_timeout(5000)&_pragma=foreign_keys(1)&_txlock=immediate"); err != nil {
 		return fail(err)
 	}
 	o.writer.SetMaxOpenConns(1)
 	o.writer.SetMaxIdleConns(1)
-	if o.reader, err = sql.Open("sqlite", Path(root)+"?_pragma=busy_timeout(5000)&_query_only=1"); err != nil {
+	ctx := context.Background()
+	// The cache's file is made by the writer, before a reader attaches it.
+	if err := makeCache(ctx, root, o.writer); err != nil {
+		return fail(err)
+	}
+	if o.reader, err = sql.Open(ownDriver, Path(root)+"?_pragma=busy_timeout(5000)&_query_only=1"); err != nil {
 		return fail(err)
 	}
 	o.reader.SetMaxOpenConns(8)
-	ctx := context.Background()
 	// The day's copy, before anything brings the layout forward.
 	o.copyErr = backup(ctx, root, o.writer, time.Now())
 	if err := bringForward(ctx, root, o.writer); err != nil {

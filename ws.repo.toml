@@ -19,6 +19,12 @@ description = "Go's tests, then the web UI's"
 command = "just test"
 timeout = "15m"
 
+[run.task.test-web]
+display_name = "Tests (web)"
+description = "The web UI's tests (vitest). Asks ws which test files have passed before with the same files, in any capsule, and runs the rest."
+command = "cd web && { [ -d node_modules ] || pnpm install --frozen-lockfile --silent; } && node scripts/vitest-units.mjs"
+timeout = "10m"
+
 [run.task.lint]
 display_name = "Lint"
 description = "golangci-lint on all of ws"

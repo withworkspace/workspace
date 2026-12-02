@@ -81,6 +81,8 @@ type Start struct {
 	// command, they aren't run.
 	After    []After
 	AfterCmd []string
+	// Fresh is a task asked for fresh (Record.Fresh).
+	Fresh bool
 }
 
 // Start starts a run: claims its name, picks its port, starts its command
@@ -272,8 +274,15 @@ func (s Store) start(o Start, now time.Time, single bool) (Run, bool, error) {
 		env = os.Environ()
 	}
 	cmd.Env = withoutKey(env, "PORT")
+	cmd.Env = withoutKey(withoutKey(cmd.Env, UnitsEnv), UnitsBinEnv)
 	if !task {
 		cmd.Env = append(cmd.Env, "PORT="+strconv.Itoa(port))
+	} else {
+		// What a task runs can ask ws about its units, from this run.
+		cmd.Env = append(cmd.Env, UnitsEnv+"="+dir)
+		if bin := unitsBin(); bin != "" {
+			cmd.Env = append(cmd.Env, UnitsBinEnv+"="+bin)
+		}
 	}
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = null, log, log
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
@@ -295,6 +304,7 @@ func (s Store) start(o Start, now time.Time, single bool) (Run, bool, error) {
 	if task {
 		rec.Type, rec.N, rec.Reports = Task, n, o.Reports
 		rec.Key, rec.Outputs, rec.Byproducts, rec.After = o.Key, o.Outputs, o.Byproducts, o.After
+		rec.Fresh = o.Fresh
 	}
 	if !o.Hold.IsZero() {
 		rec.Hold = o.Hold.UTC().Truncate(time.Second)
