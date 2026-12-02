@@ -305,6 +305,86 @@ command = "sleep 300"
 	}
 }
 
+func TestRun_ATasksUnitsAreAskedKeptAndCounted(t *testing.T) {
+	w, dir := runsWorkspace(t)
+	testutil.Run(t, w, nil, "lift", "api", "other")
+	other := testutil.CapsuleDir(w, "api", "other")
+	for _, d := range []string{dir, other} {
+		os.WriteFile(filepath.Join(d, "ws.repo.toml"), []byte("[run.task.test]\ncommand = \"printf '%s' \\\"$WS_UNITS\\\"\"\n"), 0o644)
+		os.MkdirAll(filepath.Join(d, "src"), 0o755)
+		os.WriteFile(filepath.Join(d, "src", "a.ts"), []byte("a"), 0o644)
+		os.WriteFile(filepath.Join(d, "src", "a.test.ts"), []byte("test a"), 0o644)
+	}
+	// A task is given its run's folder, which is where ws unit is asked
+	// from: here the test is the client, asking as a runner's would.
+	runIn := func(d string, args ...string) {
+		t.Helper()
+		t.Setenv(cli.ShellPWD, d)
+		res := testutil.RunCommand(t, w.Root, nil, append([]string{"run", "--for", "none"}, args...)...)
+		if res.Err != nil || !strings.Contains(res.Stdout, filepath.Join(".ws", "runs")) {
+			t.Fatalf("ws run %v: %v\n%s%s", args, res.Err, res.Stdout, res.Stderr)
+		}
+		t.Setenv(runs.UnitsEnv, strings.TrimSpace(res.Stdout))
+	}
+	ask := func(verb, key string) map[string]any {
+		t.Helper()
+		testutil.WithStdin(t, `{"salt": "client 1", "files": ["src/a.ts", "src/a.test.ts"],
+			"units": [{"id": "src/a.test.ts", "inputs": [0, 1], "key": "`+key+`", "value": {"tests": 3}}]}`)
+		res := testutil.RunCommand(t, w.Root, nil, "unit", verb)
+		if res.Err != nil {
+			t.Fatalf("ws unit %s: %v\n%s%s", verb, res.Err, res.Stdout, res.Stderr)
+		}
+		var out struct {
+			Units []map[string]any `json:"units"`
+		}
+		if err := json.Unmarshal([]byte(res.Stdout), &out); err != nil || len(out.Units) != 1 {
+			t.Fatalf("ws unit %s said: %v\n%s", verb, err, res.Stdout)
+		}
+		return out.Units[0]
+	}
+
+	runIn(dir, "test")
+	first := ask("lookup", "")
+	key, _ := first["key"].(string)
+	if first["hit"] != false || key == "" {
+		t.Fatalf("before anything's kept: %v", first)
+	}
+	if kept := ask("keep", key); kept["kept"] != true {
+		t.Fatalf("kept: %v", kept)
+	}
+
+	// The other capsule has the same files: its unit is that pass.
+	runIn(other, "test")
+	if hit := ask("lookup", ""); hit["hit"] != true || hit["key"] != key || hit["from"] != "test.feat.api#1" {
+		t.Fatalf("in the other capsule: %v", hit)
+	}
+	if res := testutil.RunCommand(t, w.Root, nil, "run", "show", "test"); !strings.Contains(res.Stdout, "units    1 unit: 1 reused, 0 run\n") {
+		t.Errorf("ws run show test: %s%s", res.Stdout, res.Stderr)
+	}
+	if res := testutil.RunCommand(t, w.Root, nil, "run", "show", "--json", "test"); !strings.Contains(res.Stdout, `"units": {`) || !strings.Contains(res.Stdout, `"reused": 1`) {
+		t.Errorf("ws run show --json test: %s%s", res.Stdout, res.Stderr)
+	}
+
+	// Asked for fresh, nothing's reused, the unit no more than the task.
+	runIn(other, "--fresh", "test")
+	if fresh := ask("lookup", ""); fresh["hit"] != false || fresh["key"] != key {
+		t.Fatalf("asked fresh: %v", fresh)
+	}
+
+	if res := testutil.RunCommand(t, w.Root, nil, "unit"); !strings.Contains(res.Stdout, "1 unit's pass kept") {
+		t.Errorf("ws unit: %s%s", res.Stdout, res.Stderr)
+	}
+	// Outside a run there's nothing to ask: the client runs everything.
+	t.Setenv(runs.UnitsEnv, "")
+	testutil.WithStdin(t, `{"files": [], "units": []}`)
+	if res := testutil.RunCommand(t, w.Root, nil, "unit", "lookup"); res.Err == nil || !strings.Contains(res.Stderr, "WS_UNITS") {
+		t.Errorf("ws unit lookup outside a run: %v\n%s%s", res.Err, res.Stdout, res.Stderr)
+	}
+	if res := testutil.RunCommand(t, w.Root, nil, "unit", "clear"); !strings.Contains(res.Stdout, "Dropped 1.") {
+		t.Errorf("ws unit clear: %s%s", res.Stdout, res.Stderr)
+	}
+}
+
 func TestRun_CrewsRunIsTheirStepsUntilItPasses(t *testing.T) {
 	w, _ := runsWorkspace(t)
 	missions := mission.Store{Root: w.Root}
