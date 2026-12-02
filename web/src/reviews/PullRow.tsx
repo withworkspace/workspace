@@ -43,10 +43,12 @@ export function PullRow({
   const mission = of((p) => p.mission, (s) => s.layers.find((l) => l.mission)?.mission);
   const onTopOf = of((p) => p.onTopOf, (s) => s.onTopOf);
   // Yours ready to merge merges from its row, a stack whole from its top;
-  // one left to merge by itself says so. Leaving one to is its page's.
+  // one left to merge by itself says so, as does one in its base's merge
+  // queue. Leaving one to is its page's.
   const [merging, setMerging] = useState(false);
   const top = st?.merges ? st.layers[st.layers.length - 1] : undefined;
-  const asked = top ?? (pr?.merge === "now" || pr?.autoMerge ? pr : undefined);
+  const asked = top ?? (pr?.merge === "now" || pr?.autoMerge || (pr?.queued && pr.mine) ? pr : undefined);
+  const set = top ? undefined : pr?.queued && pr.mine ? "queued" : pr?.autoMerge ? "on" : undefined;
   const mergeIt = (when: "now" | "off") => {
     if (!asked) return;
     setMerging(true);
@@ -54,7 +56,7 @@ export function PullRow({
   };
   // What its menu (Find's acts) offers to merge, by each pull request it
   // is: a stack's layers each merge it whole.
-  const offerKey = [pr?.merge, pr?.autoMerge, pr?.head, top?.number, top?.head].join("|");
+  const offerKey = [pr?.merge, pr?.autoMerge, pr?.queue, pr?.queued, pr?.head, top?.number, top?.head].join("|");
   useEffect(() => {
     const refs: string[] = [];
     if (top && st) {
@@ -62,16 +64,17 @@ export function PullRow({
         refs.push(`${l.repo}#${l.number}`);
         offerMerge(refs[refs.length - 1], { offer: "now", head: top.head, stack: st.number, layers: st.layers.length, repo: top.repo, number: top.number });
       }
-    } else if (pr && (pr.merge || pr.autoMerge)) {
+    } else if (pr && (pr.merge || pr.autoMerge || (pr.queued && pr.mine))) {
       refs.push(`${pr.repo}#${pr.number}`);
-      offerMerge(refs[0], { offer: pr.autoMerge ? "on" : pr.merge!, head: pr.head, repo: pr.repo, number: pr.number });
+      offerMerge(refs[0], { offer: set ?? pr.merge!, queue: pr.queue, head: pr.head, repo: pr.repo, number: pr.number });
     }
     return () => refs.forEach((r) => offerMerge(r, undefined));
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [offerKey]);
   const act = asked && (
     <PullRequestMerge
-      offer={!top && pr?.autoMerge ? "on" : "now"}
+      offer={set ?? "now"}
+      queue={!top && pr?.queue}
       stack={!!top}
       busy={merging}
       onMerge={() => mergeIt("now")}

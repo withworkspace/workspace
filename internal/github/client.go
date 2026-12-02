@@ -49,6 +49,10 @@ type Client interface {
 	MergeStatus(org, repo string, number int, id string) (Merging, error)
 	SetAutoMerge(org, repo string, number int, on bool, ask MergeAsk) error
 	DeleteBranch(org, repo, branch string) error
+	// A base branch's merge queue (queue.go): taking a pull request out
+	// of it, and how one last left it.
+	LeaveQueue(org, repo string, number int) error
+	QueueLeft(org, repo string, number int) (QueueExit, error)
 }
 
 // LiveClient calls the real gh CLI.

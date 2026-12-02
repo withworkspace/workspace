@@ -895,6 +895,8 @@ func TestMergeOffer(t *testing.T) {
 		{"conflicts", PRFacts{Ref: "api#1", Review: "APPROVED", Conflict: true}, ""},
 		{"checks failing", PRFacts{Ref: "api#1", Checks: "failure"}, ""},
 		{"changes asked for", PRFacts{Ref: "api#1", Review: "CHANGES_REQUESTED"}, ""},
+		{"ready, for a branch with a merge queue", PRFacts{Ref: "api#1", Review: "APPROVED", Checks: "success", Queue: true}, OfferMerge},
+		{"in its base's merge queue", PRFacts{Ref: "api#1", Review: "APPROVED", Checks: "success", MergeUnknown: true, Queue: true, Queued: true}, OfferQueued},
 	} {
 		if got := MergeOffer(c.pr); got != c.want {
 			t.Errorf("%s: offers %q, want %q", c.name, got, c.want)
@@ -920,5 +922,67 @@ func TestMergeCards(t *testing.T) {
 	failing := prHeadline(PRFacts{Ref: "api#1", URL: "u", Checks: "failure"})
 	if failing.Action.AutoMerge != "" {
 		t.Fatalf("failing: %+v", failing.Action)
+	}
+}
+
+// A pull request in its base's merge queue is the queue's: it's said to
+// be there, with its place, whatever else GitHub says of it meanwhile
+// (it can't say whether it merges cleanly, there); it isn't asked to
+// merge again, and its card takes it out. One ready for a branch with a
+// queue is yours to add to it.
+func TestMergeQueueHeadlines(t *testing.T) {
+	queued := PRFacts{Ref: "api#1", URL: "u", Review: "APPROVED", Checks: "success", MergeUnknown: true, Queue: true, Queued: true, QueuePlace: ", 2nd in line"}
+	h := prHeadline(queued)
+	if h.Yield.Kind != YieldOutside || h.Yield.Who != "merge queue" || h.Label != "⧗ queued" ||
+		h.Text != "api#1 is in the merge queue, 2nd in line · nothing for you to do" {
+		t.Fatalf("queued: %+v", h)
+	}
+	if h.Action.Verb != VerbOpen || h.Action.AutoMerge != "queued" {
+		t.Fatalf("queued action: %+v", h.Action)
+	}
+	if held, wait := MergeHeld(queued); held == "" || wait {
+		t.Errorf("queued: held %q, wait %v: it's merging already, not to be left to", held, wait)
+	}
+	// Failing checks on its own head don't make it yours while it's there.
+	red := queued
+	red.Checks = "failure"
+	if h := prHeadline(red); h.Yield.Kind != YieldOutside {
+		t.Errorf("queued with its own checks red: %+v", h)
+	}
+
+	ready := prHeadline(PRFacts{Ref: "api#1", URL: "u", Review: "APPROVED", Checks: "success", Queue: true})
+	if ready.Action.Verb != VerbMerge || !ready.Action.Queue || ready.Text != "api#1 is ready for the merge queue: approved, checks pass" {
+		t.Fatalf("ready, with a queue: %+v", ready)
+	}
+	waiting := prHeadline(PRFacts{Ref: "api#1", URL: "u", Review: "APPROVED", Checks: "pending", Queue: true})
+	if waiting.Action.AutoMerge != "can" || !waiting.Action.Queue {
+		t.Fatalf("waiting, with a queue: %+v", waiting.Action)
+	}
+}
+
+// What's seen of a pull request joining its base's merge queue, and
+// leaving it unmerged, is in the log; one in it stands as waiting on
+// GitHub, not as ready to merge.
+func TestMergeQueueSightings(t *testing.T) {
+	out := SeenPR{Number: 1, Review: "APPROVED", Checks: "success", Asked: true}
+	in := out
+	in.Queued, in.Unknown = true, true
+	if got := PRChanges("api#1", &out, in); len(got) != 1 || got[0].What != PREventQueued || got[0].Act {
+		t.Errorf("joined: %+v", got)
+	}
+	if got := PRChanges("api#1", &in, out); len(got) != 1 || got[0].What != PREventUnqueued || got[0].Text != "api#1 left the merge queue without merging" {
+		t.Errorf("left: %+v", got)
+	}
+	merged := SeenPR{Number: 1, Merged: true}
+	if got := PRChanges("api#1", &in, merged); len(got) != 1 || got[0].What != PREventMerged {
+		t.Errorf("merged by the queue: %+v", got)
+	}
+	if PRStandOf(out) != PRStepReady || PRStandOf(in) != PRStepOpen {
+		t.Errorf("stands: out %q, in %q", PRStandOf(out), PRStandOf(in))
+	}
+	red := in
+	red.Checks = "failure"
+	if PRStandOf(red) != PRStepOpen {
+		t.Errorf("queued with its own checks red stands %q", PRStandOf(red))
 	}
 }

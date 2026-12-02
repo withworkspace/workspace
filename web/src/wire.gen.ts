@@ -2735,7 +2735,8 @@ export interface MergeRequest {
 // From web/api.go
 /**
  * MergeResult is what came of it: said, and GitHub's status (merged,
- * pending, enqueued; on or off for merging by itself).
+ * pending, enqueued; on or off for merging by itself; left, taken out of
+ * its base's merge queue).
  */
 export interface MergeResult {
     message: string;
@@ -3562,11 +3563,17 @@ export interface PR {
     checks?: string;
     /**
      * Merge is what merging it offers you, open: now (nothing holds it),
-     * ready (only waiting holds it: it can be left to merge by itself) or
-     * on (it's been left to). Nothing while there's work to put right on
+     * ready (only waiting holds it: it can be left to merge by itself),
+     * on (it's been left to) or queued (it's in its base's merge queue,
+     * and can be taken out). Nothing while there's work to put right on
      * it, or ws is having it merged already.
      */
     merge?: PRMerge;
+    /**
+     * Queue: its base branch has a merge queue, open: merging it adds it
+     * to the queue, which merges it in its turn.
+     */
+    queue?: boolean;
     /**
      * Head is the commit it's at on GitHub, open: what merging it merges,
      * which a capsule with commits of its own not pushed isn't at.
@@ -3596,7 +3603,7 @@ export interface PRDetail extends PullsDetail {
 }
 
 // From web/enums.go
-export type PRMerge = "now" | "on" | "ready";
+export type PRMerge = "now" | "on" | "queued" | "ready";
 
 // From web/reviews.go
 /**
@@ -4563,6 +4570,15 @@ export interface PullsPR {
      * AutoMerge: it's set to merge by itself once it can.
      */
     autoMerge?: boolean;
+    /**
+     * Queue: its base branch has a merge queue, so merging it adds it to
+     * the queue, which merges it in its turn. Queued: it's in it now,
+     * QueuePlace in line (1 merges next; 0 where GitHub didn't say), and
+     * what ws offers of yours is taking it out.
+     */
+    queue?: boolean;
+    queued?: boolean;
+    queuePlace?: number;
 }
 
 // From pulls/store.go

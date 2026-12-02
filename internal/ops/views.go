@@ -428,6 +428,7 @@ func (c CapsuleView) prFacts() mission.PRFacts {
 		f.Blocked = c.PR.MergeState == "BLOCKED"
 		f.Unlisted = c.PR.StatusRollup == "" && c.SeenPR.ChecksUnlisted(c.PR.Number, c.PR.HeadRefOid)
 		f.AutoMerge = c.PR.AutoMergeRequest != nil
+		f.Queue, f.Queued, f.QueuePlace = c.PR.QueueEnabled, c.PR.Queued, c.PR.Queue.Place()
 	}
 	return f
 }

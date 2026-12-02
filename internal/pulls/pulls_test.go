@@ -673,6 +673,13 @@ func TestMergeOffers(t *testing.T) {
 		pr(6, "f", "main", "me", nil), pr(7, "g", "f", "me", nil), // GitHub's stack, ready
 		pr(8, "h", "main", "me", func(p *github.PR) { p.ReviewDecision = "REVIEW_REQUIRED" }), pr(9, "i", "h", "me", nil), // a stack not ready
 		pr(10, "j", "main", "me", nil), pr(11, "k", "j", "me", nil), // a chain
+		// Its base has a merge queue: ready, it's offered as any is; in
+		// the queue, it's merging already.
+		pr(12, "l", "main", "me", func(p *github.PR) { p.QueueEnabled = true }),
+		pr(13, "m", "main", "me", func(p *github.PR) {
+			p.QueueEnabled, p.Queued, p.Queue = true, true, &github.QueueEntry{Position: 2}
+			p.Mergeable, p.MergeState = "UNKNOWN", "UNKNOWN"
+		}),
 	}
 	stacks := []github.Stack{
 		{Number: 1, Base: "main", Open: true, PRs: []github.StackPR{{Number: 6}, {Number: 7}}},
@@ -698,10 +705,23 @@ func TestMergeOffers(t *testing.T) {
 		"api#1": `merge="now" auto=false`, "api#2": `merge="ready" auto=true`, "api#3": `merge="" auto=false`,
 		"api#4": `merge="" auto=false`, "api#5": `merge="" auto=false`,
 		"api/stack-1": "stack merges=true", "api/stack-2": "stack merges=false", "api/chain-10": "stack merges=false",
+		"api#12": `merge="now" auto=false`, "api#13": `merge="" auto=false`,
 	}
 	for k, v := range want {
 		if got[k] != v {
 			t.Errorf("%s = %q, want %q", k, got[k], v)
+		}
+	}
+	for _, p := range l.All() {
+		switch p.Number {
+		case 12:
+			if !p.Queue || p.Queued || p.State != Ready {
+				t.Errorf("ready, with a queue: %+v", p)
+			}
+		case 13:
+			if !p.Queue || !p.Queued || p.QueuePlace != 2 || p.State != WaitingReview || p.Words != "in the merge queue, 2nd in line" {
+				t.Errorf("in the queue: %+v", p)
+			}
 		}
 	}
 }

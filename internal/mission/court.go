@@ -134,8 +134,11 @@ type Action struct {
 	Options []string // a flag's suggested answers
 	// AutoMerge is, for a PR held by what's only to be waited for (its
 	// checks, a review, its base's rules), whether it could be set to
-	// merge by itself once it's ready ("can") or is ("on").
+	// merge by itself once it's ready ("can") or is ("on"); for one in
+	// its base's merge queue, that it's there to be taken out ("queued").
 	AutoMerge string
+	// Queue: merging it adds it to its base branch's merge queue.
+	Queue bool
 	// Look is what a Review step's review looks at: bundles to approve,
 	// capsules to review, documents to read. On a flag that's a step's
 	// checks, yours to say, it's the bundles that show them.
@@ -255,6 +258,13 @@ type PRFacts struct {
 	Unlisted bool
 	// AutoMerge: it's set to merge by itself once it's ready.
 	AutoMerge bool
+	// Queue: its base branch has a merge queue, so merging it adds it to
+	// the queue. Queued: it's in it, at QueuePlace: its place in line, in
+	// words to follow "is in the merge queue" (", 2nd in line"), or ""
+	// where GitHub didn't say.
+	Queue      bool
+	Queued     bool
+	QueuePlace string
 }
 
 // DirectFacts is a capsule of a repo with no pull requests that has commits
@@ -1317,6 +1327,14 @@ func prHeadline(pr PRFacts) Headline {
 		// nobody's on.
 		h.Yield, h.Kind, h.Label, h.By = busyYield(time.Time{}), KindMovingOn, "… moving on", "ws"
 		h.Text = pr.Ref + " is open: asking GitHub for checks and review status"
+	case pr.Queued:
+		// In its base's merge queue, which merges it in its turn or puts
+		// it out: nothing else GitHub says of it means anything till then
+		// (it can't say whether it merges cleanly, while it's there).
+		h.Yield, h.Kind, h.Label = outsideYield("merge queue"), KindWaitingOn, "⧗ queued"
+		h.Text = pr.Ref + " is in the merge queue" + pr.QueuePlace + " · nothing for you to do"
+		h.Action.AutoMerge = "queued"
+		return h
 	case pr.Checks == "failure":
 		h.Yield, h.Kind, h.Label = doYou, KindChecksFailing, "✗ checks"
 		h.Text = "Checks are failing on " + pr.Ref
@@ -1367,11 +1385,14 @@ func prHeadline(pr PRFacts) Headline {
 			why = "no review or checks needed"
 		}
 		h.Text = pr.Ref + " is ready to merge: " + why
-		h.Action = Action{Verb: VerbMerge, Label: "merge " + pr.Ref, Target: pr.Ref, URL: pr.URL}
+		h.Action = Action{Verb: VerbMerge, Label: "merge " + pr.Ref, Target: pr.Ref, URL: pr.URL, Queue: pr.Queue}
+		if pr.Queue {
+			h.Text = pr.Ref + " is ready for the merge queue: " + why
+		}
 	}
 	if _, wait := mergeWait(h); wait && !pr.Unasked {
 		// Only waiting holds it: it can be left to merge by itself.
-		h.Action.AutoMerge = "can"
+		h.Action.AutoMerge, h.Action.Queue = "can", pr.Queue
 		if pr.AutoMerge {
 			h.Action.AutoMerge = "on"
 			h.Text = strings.TrimSuffix(h.Text, " · nothing for you to do") + " · auto-merge on"
@@ -1385,25 +1406,34 @@ func prHeadline(pr PRFacts) Headline {
 // it's only to be waited for (its checks running, a review, its base's
 // rules, GitHub working out whether it merges cleanly), so that it could
 // be left to merge by itself once it can. A conflict, failing checks or
-// changes asked for are work, not waiting.
+// changes asked for are work, not waiting; one in its base's merge queue
+// is merging already, which isn't to be asked for again either way.
 func MergeHeld(pr PRFacts) (held string, wait bool) {
-	return mergeWait(prHeadline(pr))
+	h := prHeadline(pr)
+	if pr.Queued {
+		return h.Text, false
+	}
+	return mergeWait(h)
 }
 
 // What merging a pull request offers (MergeOffer).
 const (
-	OfferMerge      = "now"   // nothing holds it: it merges
-	OfferMergeReady = "ready" // only waiting holds it: it can be left to merge by itself
-	OfferMergeOn    = "on"    // it's been left to: that can be stopped
+	OfferMerge      = "now"    // nothing holds it: it merges
+	OfferMergeReady = "ready"  // only waiting holds it: it can be left to merge by itself
+	OfferMergeOn    = "on"     // it's been left to: that can be stopped
+	OfferQueued     = "queued" // it's in its base's merge queue: it can be taken out
 )
 
 // MergeOffer is what merging an open pull request offers you, by the rule
 // its headline is said by: to merge it now, once nothing holds it; to
 // leave it to merge by itself, while what holds it is only to be waited
-// for; to stop that, once it's been left to; and nothing ("") while
-// there's work to put right on it, or ws hasn't asked GitHub how it
-// stands.
+// for; to stop that, once it's been left to; to take it out of its base's
+// merge queue, while it's in it; and nothing ("") while there's work to
+// put right on it, or ws hasn't asked GitHub how it stands.
 func MergeOffer(pr PRFacts) string {
+	if pr.Queued && !pr.Unasked {
+		return OfferQueued
+	}
 	switch held, wait := MergeHeld(pr); {
 	case held == "":
 		return OfferMerge

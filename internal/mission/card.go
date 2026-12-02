@@ -425,9 +425,15 @@ func (b cardBuilder) acts(c *Card, h Headline) {
 			c.More = []Act{{Do: DoMergeReady, Label: "Merge when ready", Icon: "merge", Target: a.Target}}
 		case "on":
 			c.More = []Act{{Do: DoMergeOff, Label: "Cancel auto-merge", Target: a.Target, Quiet: true}}
+		case "queued":
+			c.More = []Act{{Do: DoMergeOff, Label: "Leave merge queue", Target: a.Target, Quiet: true}}
 		}
 	case VerbMerge:
 		c.Primary = &Act{Do: DoMerge, Label: "Merge " + a.Target, Icon: "merge", Target: a.Target}
+		if a.Queue {
+			// Its base has a merge queue: a press adds it to that.
+			c.Primary.Label = "Add " + a.Target + " to merge queue"
+		}
 		c.More = []Act{{Do: DoURL, Label: "Open on GitHub", Icon: "pr", URL: a.URL, Quiet: true}}
 	case VerbArchive:
 		c.Primary = &Act{Do: DoArchive, Label: label, Icon: "archive"}

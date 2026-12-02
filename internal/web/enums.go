@@ -47,9 +47,10 @@ const (
 type PRMerge string
 
 const (
-	PRMergeNow   PRMerge = mission.OfferMerge
-	PRMergeReady PRMerge = mission.OfferMergeReady
-	PRMergeOn    PRMerge = mission.OfferMergeOn
+	PRMergeNow    PRMerge = mission.OfferMerge
+	PRMergeReady  PRMerge = mission.OfferMergeReady
+	PRMergeOn     PRMerge = mission.OfferMergeOn
+	PRMergeQueued PRMerge = mission.OfferQueued
 )
 
 // CrewActivity is what running crew is doing, as its hooks last said.

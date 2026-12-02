@@ -50,6 +50,10 @@ type Stub struct {
 	MergeStatusFn   func(org, repo string, number int, id string) (Merging, error)
 	SetAutoMergeFn  func(org, repo string, number int, on bool, ask MergeAsk) error
 	DeleteBranchFn  func(org, repo, branch string) error
+	// The merge queue's (queue.go): without LeaveQueueFn there's no
+	// GitHub to; without QueueLeftFn, nothing's said of how one left.
+	LeaveQueueFn func(org, repo string, number int) error
+	QueueLeftFn  func(org, repo string, number int) (QueueExit, error)
 
 	// HeadsFn says where repos' branches are; without it, GitHub can't
 	// say, and each repo's fetched instead.
@@ -208,4 +212,18 @@ func (s *Stub) DeleteBranch(org, repo, branch string) error {
 		return s.DeleteBranchFn(org, repo, branch)
 	}
 	return errors.New("could not delete branch: not connected to GitHub")
+}
+
+func (s *Stub) LeaveQueue(org, repo string, number int) error {
+	if s.LeaveQueueFn != nil {
+		return s.LeaveQueueFn(org, repo, number)
+	}
+	return errors.New("could not leave the merge queue: not connected to GitHub")
+}
+
+func (s *Stub) QueueLeft(org, repo string, number int) (QueueExit, error) {
+	if s.QueueLeftFn != nil {
+		return s.QueueLeftFn(org, repo, number)
+	}
+	return QueueExit{}, nil
 }

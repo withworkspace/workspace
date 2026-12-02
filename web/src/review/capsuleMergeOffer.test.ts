@@ -11,11 +11,11 @@ describe("capsuleMergeOf", () => {
   });
 
   it("merges one that's ready, at the commit the review shows", () => {
-    expect(capsuleMergeOf({ ...pr, merge: "now", head: "a1" }, "a1")).toEqual({ offer: "now", verb: "merge", unavailable: undefined });
+    expect(capsuleMergeOf({ ...pr, merge: "now", head: "a1" }, "a1")).toEqual({ offer: "now", verb: "merge", queue: undefined, unavailable: undefined });
   });
 
   it("leaves one that's only waiting to merge by itself", () => {
-    expect(capsuleMergeOf({ ...pr, merge: "ready", head: "a1" }, "a1")).toEqual({ offer: "ready", verb: "merge-ready", unavailable: undefined });
+    expect(capsuleMergeOf({ ...pr, merge: "ready", head: "a1" }, "a1")).toEqual({ offer: "ready", verb: "merge-ready", queue: undefined, unavailable: undefined });
   });
 
   it("says why it won't merge a pull request the capsule isn't at", () => {
@@ -31,6 +31,11 @@ describe("capsuleMergeOf", () => {
   });
 
   it("stops one left to merge by itself, whatever the capsule is at", () => {
-    expect(capsuleMergeOf({ ...pr, merge: "on", head: "b2" }, "a1")).toEqual({ offer: "on", verb: "merge-ready" });
+    expect(capsuleMergeOf({ ...pr, merge: "on", head: "b2" }, "a1")).toEqual({ offer: "on", verb: "merge-ready", queue: undefined });
+  });
+
+  it("adds one whose base has a merge queue to it, and takes one that's in it out", () => {
+    expect(capsuleMergeOf({ ...pr, merge: "now", queue: true, head: "a1" }, "a1")).toEqual({ offer: "now", verb: "merge", queue: true, unavailable: undefined });
+    expect(capsuleMergeOf({ ...pr, merge: "queued", queue: true, head: "b2" }, "a1")).toEqual({ offer: "queued", verb: "merge-ready", queue: true });
   });
 });

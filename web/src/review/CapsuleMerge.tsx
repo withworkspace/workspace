@@ -33,5 +33,5 @@ export function CapsuleMerge({ slug, pr, offer, onAsked }: Props) {
       )
       .finally(() => setBusy(false));
   };
-  return <PullRequestMerge offer={offer.offer} busy={busy} unavailable={offer.unavailable} onMerge={() => send(offer.verb)} onStop={() => send("merge-off")} />;
+  return <PullRequestMerge offer={offer.offer} queue={offer.queue} busy={busy} unavailable={offer.unavailable} onMerge={() => send(offer.verb)} onStop={() => send("merge-off")} />;
 }

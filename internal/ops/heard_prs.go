@@ -7,6 +7,8 @@ import (
 	"strings"
 
 	"github.com/withworkspace/workspace/internal/events"
+	"github.com/withworkspace/workspace/internal/execlog"
+	"github.com/withworkspace/workspace/internal/notification"
 	"github.com/withworkspace/workspace/internal/pulls"
 	"github.com/withworkspace/workspace/internal/store"
 	"github.com/withworkspace/workspace/internal/team"
@@ -32,6 +34,7 @@ import (
 // hearPRs keeps what moved between prev and next, the Reviews list as it
 // was and as it is, as heard events.
 func (w *Workspace) hearPRs(prev, next *pulls.List) {
+	w.queueLeft(prev, next)
 	heard := w.prMoves(prev, next)
 	if len(heard) == 0 {
 		return
@@ -48,6 +51,44 @@ func (w *Workspace) hearPRs(prev, next *pulls.List) {
 		}
 		return nil
 	}))
+}
+
+// queueLeft tells you of each pull request of yours that was in its
+// base's merge queue and is out of it, still open: the queue put it out
+// (its checks failed there, most often), and nothing else about it need
+// have changed, so it would only read as ready to merge again. GitHub's
+// asked why. One you took out yourself, here or there, is no news.
+func (w *Workspace) queueLeft(prev, next *pulls.List) {
+	gh := w.GitHub()
+	if gh == nil {
+		return
+	}
+	was := map[string]bool{}
+	for _, pr := range prev.All() {
+		was[prKey(pr)] = pr.Queued
+	}
+	for _, pr := range next.All() {
+		if !pr.Mine || pr.Queued || !was[prKey(pr)] {
+			continue
+		}
+		remote := w.WS().RemoteOf(pr.Repo)
+		exit, err := gh.QueueLeft(remote.Owner, remote.Name, pr.Number)
+		if err != nil {
+			execlog.Note(w.Root(), "merge", "%s left the merge queue: %v", prKey(pr), err)
+		}
+		if exit.By != "" && strings.EqualFold(exit.By, next.Me) {
+			continue
+		}
+		text := prKey(pr) + " left the merge queue without merging"
+		if why := exit.Why(); why != "" {
+			text += ": " + why
+		}
+		refs := []string{prKey(pr)}
+		if pr.Mission != nil {
+			refs = append(refs, pr.Mission.Slug)
+		}
+		w.notify(notification.Notification{Source: notification.SourcePulls, Kind: notification.MergeFailed, Attention: true, Text: text, Refs: refs})
+	}
 }
 
 // prMoves is what moved between prev and next, as heard events.

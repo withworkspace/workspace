@@ -916,10 +916,14 @@ type PR struct {
 	Merged bool   `json:"merged,omitempty"`
 	Checks string `json:"checks,omitempty"`
 	// Merge is what merging it offers you, open: now (nothing holds it),
-	// ready (only waiting holds it: it can be left to merge by itself) or
-	// on (it's been left to). Nothing while there's work to put right on
+	// ready (only waiting holds it: it can be left to merge by itself),
+	// on (it's been left to) or queued (it's in its base's merge queue,
+	// and can be taken out). Nothing while there's work to put right on
 	// it, or ws is having it merged already.
 	Merge PRMerge `json:"merge,omitempty"`
+	// Queue: its base branch has a merge queue, open: merging it adds it
+	// to the queue, which merges it in its turn.
+	Queue bool `json:"queue,omitempty"`
 	// Head is the commit it's at on GitHub, open: what merging it merges,
 	// which a capsule with commits of its own not pushed isn't at.
 	Head string `json:"head,omitempty"`
@@ -1425,7 +1429,8 @@ type MergeRequest struct {
 }
 
 // MergeResult is what came of it: said, and GitHub's status (merged,
-// pending, enqueued; on or off for merging by itself).
+// pending, enqueued; on or off for merging by itself; left, taken out of
+// its base's merge queue).
 type MergeResult struct {
 	Message string `json:"message"`
 	Status  string `json:"status"`
