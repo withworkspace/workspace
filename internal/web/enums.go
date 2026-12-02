@@ -42,6 +42,16 @@ const (
 	GroupPast       HeadlineGroup = "past"
 )
 
+// PRMerge is what merging a capsule's pull request offers you
+// (mission.MergeOffer).
+type PRMerge string
+
+const (
+	PRMergeNow   PRMerge = mission.OfferMerge
+	PRMergeReady PRMerge = mission.OfferMergeReady
+	PRMergeOn    PRMerge = mission.OfferMergeOn
+)
+
 // CrewActivity is what running crew is doing, as its hooks last said.
 type CrewActivity string
 

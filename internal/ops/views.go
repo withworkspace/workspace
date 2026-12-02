@@ -416,6 +416,35 @@ func merges(pr *github.PR, seen *mission.SeenPR) (conflict, unknown bool) {
 	return false, false
 }
 
+// prFacts is how a capsule's pull request (c.PR, which it has) stands: as
+// GitHub last said, and as the mission's record last saw it.
+func (c CapsuleView) prFacts() mission.PRFacts {
+	f := mission.PRFacts{
+		Capsule: c.Repo + "/" + c.Name, Ref: fmt.Sprintf("%s#%d", c.Repo, c.PR.Number), URL: c.PR.URL,
+		Merged: c.PRS == mission.PRMerged, Review: c.PR.ReviewDecision, Checks: c.PR.StatusRollup,
+	}
+	if c.PRS == mission.PROpen {
+		f.Conflict, f.MergeUnknown = merges(c.PR, c.SeenPR)
+		f.Blocked = c.PR.MergeState == "BLOCKED"
+		f.Unlisted = c.PR.StatusRollup == "" && c.SeenPR.ChecksUnlisted(c.PR.Number, c.PR.HeadRefOid)
+		f.AutoMerge = c.PR.AutoMergeRequest != nil
+	}
+	return f
+}
+
+// MergeOffer is what merging a capsule's pull request offers you, where
+// its review is (mission.MergeOffer): nothing for a capsule with no open
+// pull request, a draft, or one ws is already having merged.
+func (c CapsuleView) MergeOffer(now time.Time) string {
+	if c.PR == nil || c.PRS != mission.PROpen || c.PR.IsDraft {
+		return ""
+	}
+	if c.Merging != nil && now.Before(*c.Merging) {
+		return ""
+	}
+	return mission.MergeOffer(c.prFacts())
+}
+
 // MissionSnapshot gathers what mission.Resolve needs from a mission's view
 // (capsules and PRs), brief, log, reviews and threads.
 func MissionSnapshot(v MissionView, brief string, events []mission.Event, rr []review.ReReview, threads mission.DocThreads, orchestratorOff bool) mission.Snapshot {
@@ -430,17 +459,7 @@ func MissionSnapshot(v MissionView, brief string, events []mission.Event, rr []r
 			}
 			continue
 		}
-		f := mission.PRFacts{
-			Capsule: c.Repo + "/" + c.Name, Ref: fmt.Sprintf("%s#%d", c.Repo, c.PR.Number), URL: c.PR.URL,
-			Merged: c.PRS == mission.PRMerged, Review: c.PR.ReviewDecision, Checks: c.PR.StatusRollup,
-		}
-		if c.PRS == mission.PROpen {
-			f.Conflict, f.MergeUnknown = merges(c.PR, c.SeenPR)
-			f.Blocked = c.PR.MergeState == "BLOCKED"
-			f.Unlisted = c.PR.StatusRollup == "" && c.SeenPR.ChecksUnlisted(c.PR.Number, c.PR.HeadRefOid)
-			f.AutoMerge = c.PR.AutoMergeRequest != nil
-		}
-		s.PRs = append(s.PRs, f)
+		s.PRs = append(s.PRs, c.prFacts())
 	}
 	for _, r := range rr {
 		t := r.Review.Tally()

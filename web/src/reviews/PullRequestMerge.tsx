@@ -12,6 +12,9 @@ type Props = {
   stack?: boolean;
   // It's being asked: the button waits.
   busy?: boolean;
+  // Why it can't be merged from here, though it could be: said when it's
+  // pointed at or pressed.
+  unavailable?: string;
   // Accented: the one thing the place it's in asks of you.
   primary?: boolean;
   className?: string;
@@ -23,7 +26,7 @@ type Props = {
 // whole, never in part. Ready, it merges; held only by what's to be waited
 // for (its checks, a review, its base's rules), it can be left to merge by
 // itself once it can; and left to, it says so, with the way to stop it.
-export function PullRequestMerge({ offer, stack, busy, primary, className, onMerge, onStop }: Props) {
+export function PullRequestMerge({ offer, stack, busy, unavailable, primary, className, onMerge, onStop }: Props) {
   const what = stack ? "stack" : "";
   if (offer === "on") {
     return (
@@ -46,6 +49,7 @@ export function PullRequestMerge({ offer, stack, busy, primary, className, onMer
         variant={primary && !ready ? "primary" : undefined}
         size="small"
         disabled={busy}
+        unavailable={unavailable}
         onClick={onMerge}
         title={ready ? "Merge once checks and reviews pass" : stack ? "Merge whole stack on GitHub" : "Merge on GitHub"}
       >
